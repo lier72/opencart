@@ -60,11 +60,27 @@ $_['text_commission_removed']    = 'Success: Commission removed!';
 $_['text_restock']               = 'Success: Products have been restocked!';
 $_['text_upload']                = 'Your file was successfully uploaded!';
 $_['text_picklist']              = 'Dispatch Note';
+$_['text_fiscalization']          = 'Fiscalization';
+$_['text_fiscalization_fiscalized'] = 'Fiscalized';
+$_['text_fiscalization_legacy']   = 'Fiscalized (legacy)';
+$_['text_fiscalization_pending']  = 'Pending';
+$_['text_fiscalization_failed']   = 'Failed';
+$_['text_fiscalization_missing']  = 'Missing receipt';
+$_['text_fiscalization_not_recorded'] = 'Not recorded';
+$_['text_fiscalization_not_applicable'] = 'Not applicable';
+$_['text_fiscalization_document'] = 'Document';
+$_['text_fiscalization_fp']       = 'Fiscal sign';
+$_['text_fiscalization_document_number'] = 'Receipt number';
+$_['text_fiscalization_amount']   = 'Amount';
+$_['text_fiscalization_updated']  = 'Updated';
+$_['text_fiscalization_error']    = 'Error';
+$_['text_fiscalization_open_receipt'] = 'Open OrangeData receipt';
 
 // Column
 $_['column_order_id']            = 'Order ID';
 $_['column_customer']            = 'Customer';
 $_['column_status']              = 'Status';
+$_['column_fiscalization']       = 'Fiscalization';
 $_['column_date_added']          = 'Date Added';
 $_['column_date_modified']       = 'Date Modified';
 $_['column_total']               = 'Total';

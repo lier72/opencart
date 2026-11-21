@@ -492,6 +492,113 @@ class OrangeDataRepository {
     }
 
     /**
+     * Returns one normalized SALE-fiscalization state per order. The receipt table is authoritative; fully
+     * fiscalized marking rows are only a compatibility fallback for receipts issued before that table existed.
+     * A scan by itself is never fiscalization evidence. Scope: admin order list + order info.
+     *
+     * @param array  $order_ids
+     * @param string $since         First date on which a missing AlfaBank receipt can be considered overdue.
+     * @param array  $due_statuses  Current order statuses that mean shipment-or-later.
+     * @return array [order_id => normalized state]
+     */
+    public function getOrderFiscalizationStatuses(array $order_ids, $since = '', array $due_statuses = array()) {
+        $ids = array();
+        foreach ($order_ids as $id) { if ((int)$id > 0) $ids[(int)$id] = (int)$id; }
+        if (!$ids) return array();
+
+        $idSql = implode(',', $ids);
+        $orders = $this->db->query("SELECT o.order_id, o.payment_code, o.order_status_id, o.date_added,
+                EXISTS(SELECT 1 FROM `" . DB_PREFIX . "alfabank_order` ao
+                       WHERE ao.order_id = o.order_id
+                         AND (ao.status_deposited IN (1,2,4)
+                              OR ao.order_amount_deposited > 0
+                              OR ao.order_amount_refunded > 0)) AS alfabank_paid
+            FROM `" . DB_PREFIX . "order` o WHERE o.order_id IN (" . $idSql . ")")->rows;
+
+        // Confirmed wins over pending/failed; within the same state the latest attempt wins.
+        $receiptByOrder = array();
+        $receipts = $this->db->query("SELECT * FROM `" . DB_PREFIX . "order_fiscal_receipt`
+            WHERE kind = 'sale' AND order_id IN (" . $idSql . ")
+            ORDER BY order_id, fiscalized DESC, fiscal_receipt_id DESC")->rows;
+        foreach ($receipts as $receipt) {
+            $oid = (int)$receipt['order_id'];
+            if (!isset($receiptByOrder[$oid])) $receiptByOrder[$oid] = $receipt;
+        }
+
+        $markingByOrder = array();
+        $markings = $this->db->query("SELECT order_id, COUNT(*) AS marking_rows,
+                SUM(fiscalized = 1) AS fiscalized_rows,
+                SUM(document_id = '') AS rows_without_document,
+                COUNT(DISTINCT CASE WHEN fiscalized = 1 THEN document_id END) AS document_count,
+                MAX(CASE WHEN fiscalized = 1 THEN document_id ELSE '' END) AS document_id,
+                MAX(date_modified) AS date_modified
+            FROM `" . DB_PREFIX . "order_marking_code`
+            WHERE order_id IN (" . $idSql . ") GROUP BY order_id")->rows;
+        foreach ($markings as $marking) $markingByOrder[(int)$marking['order_id']] = $marking;
+
+        $out = array();
+        foreach ($orders as $order) {
+            $oid = (int)$order['order_id'];
+            $out[$oid] = self::resolveFiscalizationState(
+                $order,
+                isset($receiptByOrder[$oid]) ? $receiptByOrder[$oid] : null,
+                isset($markingByOrder[$oid]) ? $markingByOrder[$oid] : null,
+                $since,
+                $due_statuses
+            );
+        }
+        return $out;
+    }
+
+    /** Pure precedence/classification helper, kept public so the bookkeeping rules can be unit-tested. */
+    public static function resolveFiscalizationState(array $order, $receipt = null, $marking = null, $since = '', array $due_statuses = array()) {
+        $state = array(
+            'code' => 'not_applicable', 'source' => '', 'document_id' => '', 'fp' => '',
+            'document_number' => '', 'amount' => '', 'last_error' => '', 'date_modified' => '',
+            'alfabank_paid' => !empty($order['alfabank_paid']),
+        );
+
+        if (is_array($receipt)) {
+            $state['source']          = 'receipt';
+            $state['document_id']     = isset($receipt['document_id']) ? (string)$receipt['document_id'] : '';
+            $state['fp']              = isset($receipt['fp']) ? (string)$receipt['fp'] : '';
+            $state['document_number'] = isset($receipt['document_number']) ? (string)$receipt['document_number'] : '';
+            $state['amount']          = isset($receipt['amount']) ? (string)$receipt['amount'] : '';
+            $state['last_error']      = isset($receipt['last_error']) ? (string)$receipt['last_error'] : '';
+            $state['date_modified']   = isset($receipt['date_modified']) ? (string)$receipt['date_modified'] : '';
+            if (!empty($receipt['fiscalized'])) {
+                $state['code'] = 'fiscalized';
+            } elseif ($state['last_error'] !== '') {
+                $state['code'] = 'failed';
+            } else {
+                $state['code'] = 'pending';
+            }
+            return $state;
+        }
+
+        // Legacy evidence is valid only when every stored code was fiscalized and every row has a document id.
+        // This deliberately excludes ordinary CDEK scans, whose fiscalized flags remain zero.
+        if (is_array($marking) && (int)$marking['marking_rows'] > 0
+            && (int)$marking['fiscalized_rows'] === (int)$marking['marking_rows']
+            && (int)$marking['rows_without_document'] === 0
+            && (int)$marking['document_count'] === 1
+            && !empty($marking['document_id'])) {
+            $state['code']          = 'legacy_fiscalized';
+            $state['source']        = 'marking';
+            $state['document_id']   = (string)$marking['document_id'];
+            $state['date_modified'] = isset($marking['date_modified']) ? (string)$marking['date_modified'] : '';
+            return $state;
+        }
+
+        if ((string)$order['payment_code'] === 'alfabank' && !empty($order['alfabank_paid'])) {
+            $isDue = $since !== '' && substr((string)$order['date_added'], 0, 10) >= $since
+                && in_array((int)$order['order_status_id'], array_map('intval', $due_statuses), true);
+            $state['code'] = $isDue ? 'missing' : 'not_recorded';
+        }
+        return $state;
+    }
+
+    /**
      * findUnfiscalizedOrders
      *
      * Orders that should have a sale receipt but have none confirmed. "Already fiscalized" is true if either a

@@ -30,6 +30,17 @@ class ModelExtensionModuleOrangedataPiot extends Model {
     public function getProductEans(array $product_ids) { return $this->repo()->getProductEans($product_ids); }
 
     public function getOrderMarkingCodes($order_id) { return $this->repo()->getOrderMarkingCodes($order_id); }
+    public function getOrderFiscalizationStatuses(array $order_ids) {
+        // Shipment-or-later statuses used by the existing AlfaBank fiscalization audit. Keep the UI warning
+        // independent of the cron's current-status selector: report mode may watch status 14, while an omitted
+        // receipt must remain visible after the order advances to delivered/completed.
+        $due_statuses = array(2, 3, 5, 8, 13, 18, 19, 20, 24, 25);
+        return $this->repo()->getOrderFiscalizationStatuses(
+            $order_ids,
+            (string)$this->config->get('module_orangedata_piot_fiscalize_from_date'),
+            $due_statuses
+        );
+    }
     public function saveScannedCode(array $data) { return $this->repo()->saveScannedCode($data); }
     public function saveCheckResult($id, array $r) { $this->repo()->saveCheckResult($id, $r); }
     public function deleteCode($id) { $this->repo()->deleteCode($id); }

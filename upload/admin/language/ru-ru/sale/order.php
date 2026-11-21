@@ -60,11 +60,27 @@ $_['text_commission_removed']    = 'Налог убран!';
 $_['text_restock']               = 'Выполнено: Складские запасы обновлены!';
 $_['text_upload']                = 'Файл успешно загружен!';
 $_['text_picklist']              = 'Список доставки';
+$_['text_fiscalization']          = 'Фискализация';
+$_['text_fiscalization_fiscalized'] = 'Фискализирован';
+$_['text_fiscalization_legacy']   = 'Фискализирован (старый учёт)';
+$_['text_fiscalization_pending']  = 'В обработке';
+$_['text_fiscalization_failed']   = 'Ошибка';
+$_['text_fiscalization_missing']  = 'Чек отсутствует';
+$_['text_fiscalization_not_recorded'] = 'Не зарегистрирован';
+$_['text_fiscalization_not_applicable'] = 'Не требуется';
+$_['text_fiscalization_document'] = 'Документ';
+$_['text_fiscalization_fp']       = 'Фискальный признак';
+$_['text_fiscalization_document_number'] = 'Номер чека';
+$_['text_fiscalization_amount']   = 'Сумма';
+$_['text_fiscalization_updated']  = 'Обновлено';
+$_['text_fiscalization_error']    = 'Ошибка';
+$_['text_fiscalization_open_receipt'] = 'Открыть чек OrangeData';
 
 // Column
 $_['column_order_id']            = '№ Заказа';
 $_['column_customer']            = 'Клиент';
 $_['column_status']              = 'Статус';
+$_['column_fiscalization']       = 'Фискализация';
 $_['column_date_added']          = 'Дата добавления';
 $_['column_date_modified']       = 'Дата изменения';
 $_['column_total']               = 'Итого';

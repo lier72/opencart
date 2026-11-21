@@ -403,6 +403,13 @@ class ControllerExtensionModuleOrangedataPiot extends Controller {
         $data['has_document']   = false;
         foreach ($lines as $l) { foreach ($l['units'] as $u) { if (!empty($u['code']['document_id'])) $data['has_document'] = true; } }
 
+        // Scanning/checking is useful for CDEK shipments too, but only payment methods guarded by the service
+        // may show the manual fiscalization action. Keep visibility and the server-side guard on one allow-list.
+        $order_row = $this->model_sale_order->getOrder($order_id);
+        require_once DIR_SYSTEM . 'library/orangedata/OrangeDataService.php';
+        $data['fiscalization_applicable'] = $order_row
+            && OrangeDataService::isFiscalizablePaymentCode($order_row['payment_code']);
+
         // "Create CDEK waybill" button — shown by the SAME rule the CDEK order list uses: the order's shipping
         // method is one of the configured CDEK methods (cdek_integrator_setting['shipping_method']). Reflects
         // whether a waybill already exists (cdek_order row) so the label switches create → open.
@@ -411,7 +418,6 @@ class ControllerExtensionModuleOrangedataPiot extends Controller {
         $data['cdek_url']        = '';
         $cdek_setting = $this->config->get('cdek_integrator_setting');
         if (is_array($cdek_setting) && !empty($cdek_setting['shipping_method'])) {
-            $order_row = $this->model_sale_order->getOrder($order_id);
             $shipping_code = isset($order_row['shipping_code']) ? strtolower($order_row['shipping_code']) : '';
             foreach ((array) $cdek_setting['shipping_method'] as $m) {
                 if ($m !== '' && $shipping_code !== '' && strpos($shipping_code, strtolower($m)) === 0) { $data['cdek_show'] = true; break; }

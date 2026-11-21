@@ -52,6 +52,11 @@ class OrangeDataService {
      */
     private static $cronFiscalizePaymentCodes = array('alfabank');
 
+    /** Single allow-list check shared by the service guard and the admin action visibility. */
+    public static function isFiscalizablePaymentCode($payment_code) {
+        return in_array((string)$payment_code, self::$fiscalizablePaymentCodes, true);
+    }
+
     /** @var array Unsaved setting values (e.g. the settings form being tested) that take precedence over config. */
     private $overrides = array();
 
@@ -702,7 +707,7 @@ class OrangeDataService {
         }
 
         $payment_code = (string) $orderQ->row['payment_code'];
-        if (!in_array($payment_code, self::$fiscalizablePaymentCodes, true)) {
+        if (!self::isFiscalizablePaymentCode($payment_code)) {
             return array('code' => 'payment',
                 'reason' => 'Способ оплаты «' . ($payment_code !== '' ? $payment_code : '—') . '» не фискализируется модулем') + $out;
         }
@@ -966,7 +971,14 @@ class OrangeDataService {
         }
 
         $errs = isset($create['body']['errors']) ? implode('; ', $create['body']['errors']) : $create['raw'];
-        return array('success' => false, 'message' => 'Ошибка createDocument (' . $create['http_code'] . '): ' . $errs, 'document_id' => '', 'status' => null);
+        $message = 'Ошибка createDocument (' . $create['http_code'] . '): ' . $errs;
+        // Keep rejected/transport-failed attempts visible to the admin status resolver. The document id is the
+        // id actually attempted and recordReceipt() is an upsert, so retrying the same id updates rather than
+        // duplicating the bookkeeping row. A later confirmed response clears last_error and wins permanently.
+        $repo->recordReceipt(array('order_id' => $order_id, 'document_id' => $docId, 'kind' => 'sale',
+            'fiscalized' => 0, 'amount' => $amountKop / 100, 'payment_type' => $paymentType,
+            'last_error' => $message));
+        return array('success' => false, 'message' => $message, 'document_id' => $docId, 'status' => null);
     }
 
     /**

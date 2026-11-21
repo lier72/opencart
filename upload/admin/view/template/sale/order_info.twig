@@ -32,6 +32,14 @@
                 <td><button data-toggle="tooltip" title="{{ text_payment_method }}" class="btn btn-info btn-xs"><i class="fa fa-credit-card fa-fw"></i></button></td>
                 <td>{{ payment_method }}</td>
               </tr>
+              <tr>
+                <td><button data-toggle="tooltip" title="{{ text_fiscalization }}" class="btn btn-info btn-xs"><i class="fa fa-file-text-o fa-fw"></i></button></td>
+                <td>
+                  <span class="label label-{{ fiscalization.class }}">{{ fiscalization.text }}</span>
+                  {% if fiscalization.receipt_url %}<a href="{{ fiscalization.receipt_url|e('html_attr') }}" target="_blank" data-toggle="tooltip" title="{{ text_fiscalization_open_receipt }}"><i class="fa fa-external-link"></i></a>{% endif %}
+                  {% if fiscalization.details %}<div class="text-muted" style="margin-top:4px;word-break:break-word;">{{ fiscalization.details|e }}</div>{% endif %}
+                </td>
+              </tr>
               {% if shipping_method %}
                 <tr>
                   <td><button data-toggle="tooltip" title="{{ text_shipping_method }}" class="btn btn-info btn-xs"><i class="fa fa-truck fa-fw"></i></button></td>
@@ -673,4 +681,4 @@
   }
   //--></script>
 </div>
-{{ footer }} 
+{{ footer }}

@@ -223,8 +223,15 @@ class ControllerSaleOrder extends Controller {
 		$order_total = $this->model_sale_order->getTotalOrders($filter_data);
 
 		$results = $this->model_sale_order->getOrders($filter_data);
+		$this->load->model('extension/module/orangedata_piot');
+		$order_ids = array();
+		foreach ($results as $result) { $order_ids[] = (int)$result['order_id']; }
+		$fiscalization_statuses = $this->model_extension_module_orangedata_piot->getOrderFiscalizationStatuses($order_ids);
 
 		foreach ($results as $result) {
+			$fiscalization = isset($fiscalization_statuses[(int)$result['order_id']])
+				? $this->decorateFiscalizationStatus($fiscalization_statuses[(int)$result['order_id']])
+				: $this->decorateFiscalizationStatus(array('code' => 'not_applicable'));
 			$data['orders'][] = array(
 				'order_id'      => $result['order_id'],
 				'customer'      => $result['customer'],
@@ -233,6 +240,7 @@ class ControllerSaleOrder extends Controller {
 				'date_added'    => date($this->language->get('date_format_short'), strtotime($result['date_added'])),
 				'date_modified' => date($this->language->get('date_format_short'), strtotime($result['date_modified'])),
 				'shipping_code' => $result['shipping_code'],
+				'fiscalization' => $fiscalization,
 				'view'          => $this->url->link('sale/order/info', 'user_token=' . $this->session->data['user_token'] . '&order_id=' . $result['order_id'] . $url, true),
 				'edit'          => $this->url->link('sale/order/edit', 'user_token=' . $this->session->data['user_token'] . '&order_id=' . $result['order_id'] . $url, true)
 			);
@@ -836,6 +844,12 @@ class ControllerSaleOrder extends Controller {
 			$data['shipping_method'] = $order_info['shipping_method'];
 			$data['payment_method'] = $order_info['payment_method'];
 
+			$this->load->model('extension/module/orangedata_piot');
+			$fiscalization_statuses = $this->model_extension_module_orangedata_piot->getOrderFiscalizationStatuses(array($order_id));
+			$data['fiscalization'] = $this->decorateFiscalizationStatus(
+				isset($fiscalization_statuses[$order_id]) ? $fiscalization_statuses[$order_id] : array('code' => 'not_applicable')
+			);
+
 			// Payment Address
 			if ($order_info['payment_address_format']) {
 				$format = $order_info['payment_address_format'];
@@ -1266,6 +1280,44 @@ class ControllerSaleOrder extends Controller {
 		}
 	}
 	
+	/** Adds localized labels and presentation metadata to a normalized repository state. */
+	private function decorateFiscalizationStatus(array $status) {
+		$map = array(
+			'fiscalized'        => array('text_fiscalization_fiscalized', 'success'),
+			'legacy_fiscalized' => array('text_fiscalization_legacy', 'info'),
+			'pending'           => array('text_fiscalization_pending', 'warning'),
+			'failed'            => array('text_fiscalization_failed', 'danger'),
+			'missing'           => array('text_fiscalization_missing', 'danger'),
+			'not_recorded'      => array('text_fiscalization_not_recorded', 'default'),
+			'not_applicable'    => array('text_fiscalization_not_applicable', 'default'),
+		);
+		$code = isset($status['code']) && isset($map[$status['code']]) ? $status['code'] : 'not_applicable';
+		$status['code']  = $code;
+		$status['text']  = $this->language->get($map[$code][0]);
+		$status['class'] = $map[$code][1];
+
+		$details = array();
+		if (!empty($status['document_id'])) $details[] = $this->language->get('text_fiscalization_document') . ': ' . $status['document_id'];
+		if (!empty($status['fp'])) $details[] = $this->language->get('text_fiscalization_fp') . ': ' . $status['fp'];
+		if (!empty($status['document_number'])) $details[] = $this->language->get('text_fiscalization_document_number') . ': ' . $status['document_number'];
+		if (isset($status['amount']) && $status['amount'] !== '' && (float)$status['amount'] > 0) {
+			$details[] = $this->language->get('text_fiscalization_amount') . ': ' . number_format((float)$status['amount'], 2, '.', ' ');
+		}
+		if (!empty($status['date_modified']) && strtotime($status['date_modified'])) {
+			$status['date_modified_formatted'] = date($this->language->get('date_format_short'), strtotime($status['date_modified']));
+			$details[] = $this->language->get('text_fiscalization_updated') . ': ' . $status['date_modified_formatted'];
+		} else {
+			$status['date_modified_formatted'] = '';
+		}
+		if (!empty($status['last_error'])) $details[] = $this->language->get('text_fiscalization_error') . ': ' . $status['last_error'];
+		$status['details'] = implode(' · ', $details);
+		$status['receipt_url'] = '';
+		if (!empty($status['document_id']) && $this->config->get('module_orangedata_piot_inn')) {
+			$status['receipt_url'] = 'https://cheques-lk.orangedata.ru/' . rawurlencode($this->config->get('module_orangedata_piot_inn')) . '/' . rawurlencode($status['document_id']);
+		}
+		return $status;
+	}
+
 	protected function validate() {
 		if (!$this->user->hasPermission('modify', 'sale/order')) {
 			$this->error['warning'] = $this->language->get('error_permission');
