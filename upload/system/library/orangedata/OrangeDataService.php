@@ -39,18 +39,24 @@ class OrangeDataService {
      * `bank_transfer` is here so a manual click is never blocked — but it is deliberately NOT in
      * $cronFiscalizePaymentCodes below: those orders are B2B, settled by a standard accounting invoice + bill
      * of lading, not a retail receipt, and must not be swept up automatically.
+     * `yandexplusplus` / `yandexplusplus_card` / `ycp` are Yandex-paid retail orders (checkout and the YCP API
+     * alike go through the same addOrderHistory() call, so they reach this gate like any other order) — they
+     * need the same зачёт-аванса receipt as alfabank, since Yandex (like Alfabank) already issued its own
+     * "Предоплата 100%" receipt for the payment itself.
      * @var string[]
      */
-    private static $fiscalizablePaymentCodes = array('alfabank', 'bank_transfer');
+    private static $fiscalizablePaymentCodes = array('alfabank', 'bank_transfer', 'yandexplusplus', 'yandexplusplus_card', 'ycp');
 
     /**
      * Order payment methods the CRON (cronFiscalizeOrders) scans for unfiscalized orders. Narrower than
      * $fiscalizablePaymentCodes on purpose: bank_transfer orders don't need a closing receipt at all under normal
      * operation, so the cron must never report or auto-fiscalize them — only a human clicking the button in the
-     * admin order panel should ever send one.
+     * admin order panel should ever send one. Yandex-paid orders are ordinary retail sales like alfabank, so the
+     * cron safety net covers them too (catches any order the auto-fiscalize event missed, e.g. a status jump that
+     * skipped the trigger status).
      * @var string[]
      */
-    private static $cronFiscalizePaymentCodes = array('alfabank');
+    private static $cronFiscalizePaymentCodes = array('alfabank', 'yandexplusplus', 'yandexplusplus_card', 'ycp');
 
     /** Single allow-list check shared by the service guard and the admin action visibility. */
     public static function isFiscalizablePaymentCode($payment_code) {
@@ -787,11 +793,11 @@ class OrangeDataService {
         $order = $orderQ->row;
 
         // Fiscalize only payment methods we issue a receipt for:
-        //   alfabank      — Alfabank issues «Предоплата 100%», so our receipt is the зачёт-аванса leg (type 14);
+        //   alfabank, yandexplusplus(_card), ycp — the acquirer/Yandex already issued «Предоплата 100%»,
+        //                   so our receipt is the зачёт-аванса leg (type 14);
         //   bank_transfer — no acquirer receipt exists, so ours is the ONLY receipt (type 2 безналичными).
         // The per-method payment type comes from the `payment_type_map` setting, not from here.
         // Out of scope: cod / cod_cdek (CDEK issues its own check) and anything else.
-        // NB: the test must be «neither of them» (&&) — `!== a || !== b` is always true and would block everything.
         // 'blocked' => the auto-fiscalize event logs a SKIP rather than an error.
         $payment_code = isset($order['payment_code']) ? (string) $order['payment_code'] : '';
         if (!in_array($payment_code, self::$fiscalizablePaymentCodes, true)) {
