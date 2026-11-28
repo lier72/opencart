@@ -590,7 +590,16 @@ class OrangeDataRepository {
             return $state;
         }
 
-        if ((string)$order['payment_code'] === 'alfabank' && !empty($order['alfabank_paid'])) {
+        // Alfabank needs its own "paid" flag because the order row reaches a due status (e.g. via admin or
+        // the delivery flow) independently of the deposit being confirmed. Yandex payment methods don't have
+        // that gap: the order sits at Pending until the Yandex/YCP payment webhook itself calls
+        // addOrderHistory() to advance it, so reaching a due status already IS the paid signal — no separate
+        // flag to join on.
+        $payment_code = (string)$order['payment_code'];
+        $isPaidAlfabank = $payment_code === 'alfabank' && !empty($order['alfabank_paid']);
+        $isPaidViaYandex = in_array($payment_code, array('yandexplusplus', 'yandexplusplus_card', 'ycp'), true);
+
+        if ($isPaidAlfabank || $isPaidViaYandex) {
             $isDue = $since !== '' && substr((string)$order['date_added'], 0, 10) >= $since
                 && in_array((int)$order['order_status_id'], array_map('intval', $due_statuses), true);
             $state['code'] = $isDue ? 'missing' : 'not_recorded';
