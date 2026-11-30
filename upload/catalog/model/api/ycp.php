@@ -42,6 +42,29 @@ class ModelApiYcp extends Model {
     }
 
     /**
+     * Builds the order_data 'totals'/'total' pair for createOrder(), folding in
+     * delivery.price (whole RUB, same convention as item prices) as its own
+     * "shipping" total line so the order grand total reflects what Yandex
+     * actually charged the buyer for delivery, instead of only product cost.
+     *
+     * Returns ['totals' => array, 'total' => float].
+     */
+    private function buildOrderTotals($order_total, array $delivery, $service_name) {
+        $shipping_price = isset($delivery['price']) ? (float)$delivery['price'] : 0.0;
+        $grand_total    = $order_total + $shipping_price;
+
+        $totals = [
+            ['code' => 'sub_total', 'title' => 'Subtotal', 'value' => $order_total, 'sort_order' => 1]
+        ];
+        if ($shipping_price > 0) {
+            $totals[] = ['code' => 'shipping', 'title' => $service_name, 'value' => $shipping_price, 'sort_order' => 3];
+        }
+        $totals[] = ['code' => 'total', 'title' => 'Total', 'value' => $grand_total, 'sort_order' => 9];
+
+        return ['totals' => $totals, 'total' => $grand_total];
+    }
+
+    /**
      * Converts product weight to grams based on the weight_class unit.
      * Falls back to 500g if weight is 0 or unit is unrecognised.
      *
@@ -588,6 +611,7 @@ class ModelApiYcp extends Model {
         $service_name = isset($delivery['service_display_name'])
             ? $delivery['service_display_name'] : 'Яндекс Доставка';
         $delivery_method = isset($delivery['delivery_method']) ? $delivery['delivery_method'] : 'courier';
+        $service_type    = isset($delivery['service_type'])    ? $delivery['service_type']    : '';
 
         // Look up Russia country_id
         $country_q  = $this->db->query("SELECT country_id FROM `" . DB_PREFIX . "country` WHERE iso_code_2 = 'RU' LIMIT 1");
@@ -646,6 +670,8 @@ class ModelApiYcp extends Model {
             ];
         }
 
+        $order_totals_result = $this->buildOrderTotals($order_total, $delivery, $service_name);
+
         $order_data = [
             'invoice_prefix' => $this->config->get('config_invoice_prefix'),
             'store_id'       => $this->config->get('config_store_id'),
@@ -690,15 +716,14 @@ class ModelApiYcp extends Model {
             'shipping_address_format' => '',
             'shipping_custom_field'   => [],
             'shipping_method'         => $service_name,
-            'shipping_code'           => 'ycp.' . $delivery_method,
+            'shipping_code'           => $service_type === 'cdek'
+                ? ($delivery_method === 'pickup_point' ? 'cdek.ycp-pickup-point' : 'cdek.ycp-courier')
+                : 'ycp.' . $delivery_method,
 
             'products' => $order_products,
             'vouchers' => [],
-            'totals'   => [
-                ['code' => 'sub_total', 'title' => 'Subtotal', 'value' => $order_total, 'sort_order' => 1],
-                ['code' => 'total',     'title' => 'Total',    'value' => $order_total, 'sort_order' => 9]
-            ],
-            'total' => $order_total,
+            'totals'   => $order_totals_result['totals'],
+            'total'    => $order_totals_result['total'],
 
             // Comment stores session_id for later lookup; yandex_order_id added in placed()
             'comment'         => 'YCP|' . $session_id . '|',
@@ -719,10 +744,65 @@ class ModelApiYcp extends Model {
         $order_id = $this->model_checkout_order->addOrder($order_data);
         if (!$order_id) return false;
 
+        if ($service_type === 'cdek') {
+            $this->persistCdekYcpDelivery($order_id, $delivery);
+        }
+
         $pending_status = (int)$this->config->get('config_order_status_id') ?: 1;
         $this->model_checkout_order->addOrderHistory($order_id, $pending_status);
 
         return ['order_id' => $order_id];
+    }
+
+    /**
+     * Persists CDEK-specific delivery data (PVZ code/city, human-readable address)
+     * for a YCP order whose delivery.service_type === 'cdek', using the same
+     * oc_order.pvz_cdek / oc_order_to_sdek storage the storefront CDEK checkout flow
+     * uses (see catalog/controller/event/cdekshipping.php::rememberCdek()).
+     *
+     * Scope: called only from createOrder() when Yandex reports CDEK as the carrier.
+     * No-op for delivery_method !== 'pickup_point' (courier legs have no PVZ), since
+     * oc_order_to_sdek is pickup-point-only by existing convention.
+     */
+    private function persistCdekYcpDelivery($order_id, array $delivery) {
+        if (!isset($delivery['delivery_method']) || $delivery['delivery_method'] !== 'pickup_point') {
+            return;
+        }
+
+        $addr = isset($delivery['address']) ? $delivery['address'] : [];
+        $pvz_code = isset($addr['pickup_point_id']) ? $addr['pickup_point_id'] : '';
+        if ($pvz_code === '') {
+            return;
+        }
+
+        $locality  = isset($addr['locality'])  ? $addr['locality']  : '';
+        $street    = isset($addr['address'])   ? $addr['address']   : '';
+        $apartment = isset($addr['apartment']) ? $addr['apartment'] : '';
+
+        $city_id = 0;
+        if ($locality !== '') {
+            $this->load->model('extension/shipping/cdek');
+            $cities = $this->model_extension_shipping_cdek->getInfo()->getCityByName($locality);
+            if (!empty($cities[0]['code'])) {
+                $city_id = (int)$cities[0]['code'];
+            }
+        }
+
+        if ($city_id) {
+            $this->db->query("INSERT INTO `" . DB_PREFIX . "order_to_sdek` (`order_to_sdek_id`, `order_id`, `cityId`, `pvz_code`)
+                VALUES (NULL, '" . (int)$order_id . "', '" . $city_id . "', '" . $this->db->escape($pvz_code) . "')
+                ON DUPLICATE KEY UPDATE cityId = '" . $city_id . "', pvz_code = '" . $this->db->escape($pvz_code) . "'");
+        }
+
+        $pvz_text = 'г. ' . $locality . ', ' . $street;
+        if ($apartment !== '') {
+            $pvz_text .= ', кв. ' . $apartment;
+        }
+        $pvz_text .= ' (ПВЗ: ' . $pvz_code . ')';
+
+        $this->db->query("UPDATE `" . DB_PREFIX . "order`
+            SET pvz_cdek = '" . $this->db->escape($pvz_text) . "'
+            WHERE order_id = '" . (int)$order_id . "'");
     }
 
     /**
