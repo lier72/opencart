@@ -1201,6 +1201,18 @@ class ModelExtensionModuleOdooConnector extends Model {
             $sql = "SELECT order_status_id FROM " . DB_PREFIX . "order WHERE order_id =" . $opencart_order_id;
             $res = $this->db->query($sql) or die("Error selecting order sate from ocus_order! \n" . mysqli_error($this->db));
             $opencart_order = $res->row;
+
+            if (empty($opencart_order)) {
+                // The OpenCart order no longer exists (deleted/cleaned up) but the mapping row remains.
+                // Skip it instead of proceeding with an empty order_status_id, which produced invalid SQL.
+                if ($debug) {
+                    echo "<p>OC order id <b>$opencart_order_id</b> not found in `order` table, skipping.</p>";
+                } else {
+                    $json['errors'][] = 'OC Order ' . $opencart_order_id . ' not found in order table, skipped.';
+                }
+                continue;
+            }
+
             $oc_order_state = $opencart_order['order_status_id'];
 
             if ($debug){
@@ -1537,10 +1549,16 @@ class ModelExtensionModuleOdooConnector extends Model {
         static $run_count =0;
         $run_count++;
         if ($odoo_order_map_state != $odoo_order_state || $oc_order_map_state != $oc_order_state) {
-            $sql = "UPDATE " . DB_PREFIX . "odoo_order_map SET 
-                `opencart_order_state` =" . $oc_order_state . ", " .
-                "`odoo_order_state` = '" . $odoo_order_state . "', 
-                `modified_on` = NOW()  WHERE `opencart_order_id` = " . $oc_order_id;
+            if ($oc_order_state === null || $oc_order_state === '') {
+                if ($debug) {
+                    echo "Refusing to update mapping table with empty opencart_order_state for order $oc_order_id! <br/>";
+                }
+                return false;
+            }
+            $sql = "UPDATE " . DB_PREFIX . "odoo_order_map SET
+                `opencart_order_state` = '" . $this->db->escape($oc_order_state) . "', " .
+                "`odoo_order_state` = '" . $this->db->escape($odoo_order_state) . "',
+                `modified_on` = NOW()  WHERE `opencart_order_id` = " . (int)$oc_order_id;
             if ($debug) {
                 echo "Updating  mapping table SQL:";
                 print_r($sql);
