@@ -40,9 +40,12 @@ class OrangeDataService {
      * $cronFiscalizePaymentCodes below: those orders are B2B, settled by a standard accounting invoice + bill
      * of lading, not a retail receipt, and must not be swept up automatically.
      * `yandexplusplus` / `yandexplusplus_card` / `ycp` are Yandex-paid retail orders (checkout and the YCP API
-     * alike go through the same addOrderHistory() call, so they reach this gate like any other order) — they
-     * need the same зачёт-аванса receipt as alfabank, since Yandex (like Alfabank) already issued its own
-     * "Предоплата 100%" receipt for the payment itself.
+     * alike go through the same addOrderHistory() call, so they reach this gate like any other order).
+     * `yandexplusplus`/`yandexplusplus_card` get the same зачёт-аванса receipt as alfabank (Yandex Pay, like
+     * Alfabank, already issued its own "Предоплата 100%" receipt for the payment). `ycp` (Yandex Commerce
+     * Protocol) is different: it never issues that advance receipt, so its `payment_type_map` entry must be 2
+     * (безналичными/полный расчёт) — our shipment receipt is the ONLY receipt for that money, not an offset of
+     * one that doesn't exist. See paymentTypeForCode()/`payment_type_map`.
      * @var string[]
      */
     private static $fiscalizablePaymentCodes = array('alfabank', 'bank_transfer', 'yandexplusplus', 'yandexplusplus_card', 'ycp');
@@ -793,9 +796,10 @@ class OrangeDataService {
         $order = $orderQ->row;
 
         // Fiscalize only payment methods we issue a receipt for:
-        //   alfabank, yandexplusplus(_card), ycp — the acquirer/Yandex already issued «Предоплата 100%»,
+        //   alfabank, yandexplusplus(_card) — the acquirer/Yandex already issued «Предоплата 100%»,
         //                   so our receipt is the зачёт-аванса leg (type 14);
-        //   bank_transfer — no acquirer receipt exists, so ours is the ONLY receipt (type 2 безналичными).
+        //   bank_transfer, ycp — no other receipt exists for this money, so ours is the ONLY receipt
+        //                   (type 2 безналичными/полный расчёт).
         // The per-method payment type comes from the `payment_type_map` setting, not from here.
         // Out of scope: cod / cod_cdek (CDEK issues its own check) and anything else.
         // 'blocked' => the auto-fiscalize event logs a SKIP rather than an error.
@@ -944,8 +948,9 @@ class OrangeDataService {
         }
 
         // Payment type per order payment method, from the configured code:type map. Card/online prepaid
-        // via bank (Alfa/RBS/SBP/Yandex — bank already fiscalized the advance) -> 14 зачёт аванса;
-        // bank_transfer -> 2 безнал; cod/cod_cdek -> 1 наличными. Unmapped codes fall back to payment_type.
+        // via bank (Alfa/RBS/SBP/Yandex Pay — bank already fiscalized the advance) -> 14 зачёт аванса;
+        // bank_transfer/ycp (no prior advance receipt exists) -> 2 безнал; cod/cod_cdek -> 1 наличными.
+        // Unmapped codes fall back to payment_type.
         $paymentType = $this->paymentTypeForCode(isset($order['payment_code']) ? $order['payment_code'] : '');
 
         $document = $builder->document(array(

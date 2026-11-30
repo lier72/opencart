@@ -95,8 +95,11 @@ class ControllerExtensionModuleOrangedataPiot extends Controller {
         }
 
         // Sensible default payment-type map (real payment_code values of this store) on first load.
+        // ycp:2, not 14 — unlike rbs/alfabank/sbp/yandexplusplus(_card), Yandex Commerce Protocol never issues
+        // its own «Предоплата 100%» receipt, so our shipment receipt is the ONLY one and must report the money
+        // as actually received now (полный расчёт, безналичными), not as an offset of a nonexistent advance.
         if ($data['module_orangedata_piot_payment_type_map'] === null || $data['module_orangedata_piot_payment_type_map'] === '') {
-            $data['module_orangedata_piot_payment_type_map'] = "rbs:14\nalfabank:14\nsbp:14\nyandexplusplus:14\nyandexplusplus_card:14\nycp:14\nbank_transfer:2\ncod:1\ncod_cdek:1";
+            $data['module_orangedata_piot_payment_type_map'] = "rbs:14\nalfabank:14\nsbp:14\nyandexplusplus:14\nyandexplusplus_card:14\nycp:2\nbank_transfer:2\ncod:1\ncod_cdek:1";
         }
 
         // Cron defaults. The start date defaults to TODAY so a first install can never reach back over the
