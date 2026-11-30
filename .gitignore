@@ -1,0 +1,92 @@
+# Config and Htaccess Files
+/upload/.htaccess
+/upload/config.php
+/upload/admin/config.php
+
+# Image File
+!/upload/image/no_image.jpg
+
+# Image Cache Files
+/upload/image/cache/*
+!/upload/image/cache/index.html
+
+# System Cache Files
+/upload/system/storage/cache/*
+!/upload/system/storage/cache/index.html
+
+# Modification Files
+/upload/system/storage/modification/*
+!/upload/system/storage/modification/index.html
+
+# Templates Files
+/upload/image/templates/*
+/upload/image/templates/default.jpg
+
+# Download Files
+/upload/system/storage/download/*
+!/upload/system/storage/download/index.html
+
+# Session Files
+/upload/system/storage/session/*
+!/upload/system/storage/session/index.html
+
+# Upload Files
+/upload/system/storage/upload/*
+!/upload/system/storage/upload/index.html
+
+# Flags
+# remove sharp char if you want to add flags to gitignore
+# /upload/flags/*
+
+# Log Files
+/upload/system/storage/logs/*
+!/upload/system/storage/logs/index.html
+
+# If you want to ignore install file use following lines [on development mode]
+# /upload/backup.install/*
+# /upload/install/*
+
+# Ignore all vendor files included by composer and the lock file
+/tests/phpunit/vendor/*
+/tests/phpunit/composer.lock
+
+# Test Config File
+/tests/phpunit/bootstrap.php
+
+# IDE Project files
+/.idea
+upload/.idea/workspace.xml
+modules
+
+.DS_Store
+.gitignore
+upload/.vscode/sftp.json
+upload/.idea/workspace.xml
+upload/catalog/.DS_Store
+upload/.obsidian/workspace.json
+upload/sitemap/sitemap-index.xml
+upload/sitemap/sitemap-index.xml
+upload/sitemap/0/sitemap-index.xml
+upload/sitemap/0/products/sitemap_1.xml
+upload/sitemap/0/products/sitemap_2.xml
+upload/sitemap/0/products/sitemap-index.xml
+upload/sitemap/0/products/backup/sitemap_1.xml
+upload/sitemap/0/products/backup/sitemap-index.xml
+upload/sitemap/1/sitemap-index.xml
+upload/sitemap/1/products/sitemap-index.xml
+upload/sitemap/1/products/xsl/sitemap-index.xsl
+upload/sitemap/1/products/xsl/sitemap.xsl
+upload/sitemap/sitemap-index.xml
+upload/sitemap/0/sitemap-index.xml
+upload/sitemap/0/products/sitemap_1.xml
+upload/sitemap/0/products/sitemap-index.xml
+upload/sitemap/0/products/backup/sitemap_1.xml
+upload/sitemap/0/products/backup/sitemap-index.xml
+upload/admin/.DS_Store
+upload/admin/controller/.DS_Store
+upload/.obsidian/core-plugins.json
+upload/.obsidian/workspace.json
+upload/.claude/settings.json
+upload/.vscode/oc3.uniqsport.ru.code-workspace
+upload/error.log
+modules/.DS_Store
