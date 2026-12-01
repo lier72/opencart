@@ -155,7 +155,7 @@ class ControllerExtensionPaymentAlfabank extends Controller
 					$attributes = array();
 					$attributes[] = array(
 						"name" => "paymentMethod",
-						"value" => $this->method_library->getPaymentMethodType(),
+						"value" => 4, // Full payment when the gift certificate is issued.
 					);
 					$attributes[] = array(
 						"name" => "paymentObject",
@@ -733,7 +733,7 @@ class ControllerExtensionPaymentAlfabank extends Controller
 				$attributes = array();
 				$attributes[] = array(
 					"name" => "paymentMethod",
-					"value" => $this->method_library->getPaymentMethodType(),
+					"value" => 4, // Full payment when the gift certificate is issued.
 				);
 				$attributes[] = array(
 					"name" => "paymentObject",
