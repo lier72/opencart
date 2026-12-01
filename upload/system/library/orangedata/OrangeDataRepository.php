@@ -491,6 +491,15 @@ class OrangeDataRepository {
         return $this->db->query("SELECT * FROM `" . DB_PREFIX . "order_fiscal_receipt` WHERE order_id = '" . (int)$order_id . "' ORDER BY fiscal_receipt_id DESC")->rows;
     }
 
+    /** A purchased gift certificate with no physical/order-product lines is handled by the payment gateway. */
+    public function isVoucherOnlyOrder($order_id) {
+        $order_id = (int) $order_id;
+        $result = $this->db->query("SELECT
+            EXISTS(SELECT 1 FROM `" . DB_PREFIX . "order_voucher` WHERE order_id = '" . $order_id . "') AS has_voucher,
+            EXISTS(SELECT 1 FROM `" . DB_PREFIX . "order_product` WHERE order_id = '" . $order_id . "') AS has_product");
+        return !empty($result->row['has_voucher']) && empty($result->row['has_product']);
+    }
+
     /**
      * Returns one normalized SALE-fiscalization state per order. The receipt table is authoritative; fully
      * fiscalized marking rows are only a compatibility fallback for receipts issued before that table existed.
@@ -508,6 +517,8 @@ class OrangeDataRepository {
 
         $idSql = implode(',', $ids);
         $orders = $this->db->query("SELECT o.order_id, o.payment_code, o.order_status_id, o.date_added,
+                (EXISTS(SELECT 1 FROM `" . DB_PREFIX . "order_voucher` ov WHERE ov.order_id = o.order_id)
+                 AND NOT EXISTS(SELECT 1 FROM `" . DB_PREFIX . "order_product` op WHERE op.order_id = o.order_id)) AS voucher_only,
                 EXISTS(SELECT 1 FROM `" . DB_PREFIX . "alfabank_order` ao
                        WHERE ao.order_id = o.order_id
                          AND (ao.status_deposited IN (1,2,4)
@@ -590,6 +601,11 @@ class OrangeDataRepository {
             return $state;
         }
 
+        if (!empty($order['voucher_only'])) {
+            $state['code'] = 'voucher_not_required';
+            return $state;
+        }
+
         // Alfabank needs its own "paid" flag because the order row reaches a due status (e.g. via admin or
         // the delivery flow) independently of the deposit being confirmed. Yandex payment methods don't have
         // that gap: the order sits at Pending until the Yandex/YCP payment webhook itself calls
@@ -649,6 +665,8 @@ class OrangeDataRepository {
                               WHERE r.order_id = o.order_id AND r.kind = 'sale' AND r.fiscalized = '1')
               AND NOT EXISTS (SELECT 1 FROM `" . DB_PREFIX . "order_marking_code` m
                               WHERE m.order_id = o.order_id AND m.fiscalized = '1')
+              AND NOT (EXISTS (SELECT 1 FROM `" . DB_PREFIX . "order_voucher` ov WHERE ov.order_id = o.order_id)
+                       AND NOT EXISTS (SELECT 1 FROM `" . DB_PREFIX . "order_product` op WHERE op.order_id = o.order_id))
             ORDER BY o.order_id ASC
             LIMIT " . (int) $limit)->rows;
     }

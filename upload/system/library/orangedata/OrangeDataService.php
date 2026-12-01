@@ -721,6 +721,11 @@ class OrangeDataService {
                 'reason' => 'Способ оплаты «' . ($payment_code !== '' ? $payment_code : '—') . '» не фискализируется модулем') + $out;
         }
 
+        if ($repo->isVoucherOnlyOrder($order_id)) {
+            return array('code' => 'voucher_not_required',
+                'reason' => 'Для заказа только с подарочным сертификатом чек OrangeData не требуется') + $out;
+        }
+
         $codesByLine = array();
         foreach ($repo->getOrderMarkingCodes($order_id) as $c) {
             $codesByLine[$c['order_product_id']][] = $c;

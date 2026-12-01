@@ -1289,6 +1289,7 @@ class ControllerSaleOrder extends Controller {
 			'failed'            => array('text_fiscalization_failed', 'danger'),
 			'missing'           => array('text_fiscalization_missing', 'danger'),
 			'not_recorded'      => array('text_fiscalization_not_recorded', 'default'),
+			'voucher_not_required' => array('text_fiscalization_voucher_not_required', 'default'),
 			'not_applicable'    => array('text_fiscalization_not_applicable', 'default'),
 		);
 		$code = isset($status['code']) && isset($map[$status['code']]) ? $status['code'] : 'not_applicable';

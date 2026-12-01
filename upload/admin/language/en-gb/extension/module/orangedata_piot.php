@@ -111,6 +111,7 @@ $_['text_offline']                  = 'offline';
 // Order panel
 $_['text_panel_title']              = 'ТС ПИоТ / Permissive mode';
 $_['text_no_lines']                 = 'No products in this order.';
+$_['text_voucher_no_fiscalization'] = 'Gift certificate: OrangeData fiscalization is not required.';
 $_['text_marked']                   = 'Marked';
 $_['text_not_marked']               = 'Not marked';
 $_['text_scan_placeholder']         = 'Scan DataMatrix…';

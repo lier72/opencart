@@ -67,6 +67,7 @@ $_['text_fiscalization_pending']  = 'Pending';
 $_['text_fiscalization_failed']   = 'Failed';
 $_['text_fiscalization_missing']  = 'Missing receipt';
 $_['text_fiscalization_not_recorded'] = 'Not recorded';
+$_['text_fiscalization_voucher_not_required'] = 'Not required (gift certificate)';
 $_['text_fiscalization_not_applicable'] = 'Not applicable';
 $_['text_fiscalization_document'] = 'Document';
 $_['text_fiscalization_fp']       = 'Fiscal sign';

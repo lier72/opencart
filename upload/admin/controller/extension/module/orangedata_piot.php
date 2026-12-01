@@ -410,8 +410,10 @@ class ControllerExtensionModuleOrangedataPiot extends Controller {
         // may show the manual fiscalization action. Keep visibility and the server-side guard on one allow-list.
         $order_row = $this->model_sale_order->getOrder($order_id);
         require_once DIR_SYSTEM . 'library/orangedata/OrangeDataService.php';
+        $data['voucher_only'] = $this->model_extension_module_orangedata_piot->isVoucherOnlyOrder($order_id);
         $data['fiscalization_applicable'] = $order_row
-            && OrangeDataService::isFiscalizablePaymentCode($order_row['payment_code']);
+            && OrangeDataService::isFiscalizablePaymentCode($order_row['payment_code'])
+            && !$data['voucher_only'];
 
         // "Create CDEK waybill" button — shown by the SAME rule the CDEK order list uses: the order's shipping
         // method is one of the configured CDEK methods (cdek_integrator_setting['shipping_method']). Reflects

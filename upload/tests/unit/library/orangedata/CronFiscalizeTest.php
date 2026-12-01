@@ -14,6 +14,7 @@ class FakeCronDb
 {
     public $orders = array();      // order_id => row
     public $products = array();    // order_id => rows
+    public $vouchers = array();    // order_id => rows
     public $codes = array();       // order_id => rows
     public $marking = array();     // product_id => ['is_marked'=>..]
     public $writes = array();
@@ -31,9 +32,17 @@ class FakeCronDb
                 foreach (explode(',', $m[1]) as $c) { $codes[] = trim($c, " '"); }
             }
             $rows = array_values(array_filter($this->orders, function ($o) use ($codes) {
-                return !$codes || in_array($o['payment_code'], $codes, true);
+                $id = $o['order_id'];
+                return (!$codes || in_array($o['payment_code'], $codes, true))
+                    && (empty($this->vouchers[$id]) || !empty($this->products[$id]));
             }));
             return $this->res($rows);
+        }
+        if (strpos($s, 'AS has_voucher') !== false) {
+            preg_match("/order_id = '(\d+)'/", $s, $m);
+            $id = isset($m[1]) ? $m[1] : 0;
+            return $this->res(array(array('has_voucher' => !empty($this->vouchers[$id]),
+                'has_product' => !empty($this->products[$id]))));
         }
         if (preg_match("/FROM `?\w*order_product`? WHERE order_id = '(\d+)'/", $s, $m)) {
             return $this->res(isset($this->products[$m[1]]) ? $this->products[$m[1]] : array());
@@ -129,6 +138,20 @@ class CronFiscalizeTest extends TestCase
         $this->assertSame(0, $r['blocked']);
         $this->assertSame('would_fiscalize', $r['items'][0]['state']);
         $this->assertStringContainsString('нет маркируемых', $r['items'][0]['reason']);
+    }
+
+    public function testVoucherOnlyOrderIsExcludedFromCronAndBlockedForManualFiscalization()
+    {
+        $db = $this->dbWithOrder('alfabank', array(), array());
+        $db->vouchers['7'] = array(array('amount' => '1000.0000'));
+        $service = $this->service($db);
+
+        $this->assertSame('voucher_not_required', $service->getFiscalReadiness(7)['code']);
+        $this->assertSame(0, $service->cronFiscalizeOrders(array('mode' => 'report', 'since' => '2026-10-01'))['scanned']);
+        $result = $service->fiscalizeOrder(7);
+        $this->assertFalse($result['success']);
+        $this->assertTrue($result['blocked']);
+        $this->assertSame(array(), $db->writes);
     }
 
     /**

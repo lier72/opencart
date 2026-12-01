@@ -58,4 +58,16 @@ class FiscalizationStatusTest extends TestCase
                 array('marking_rows' => 2, 'fiscalized_rows' => 0, 'rows_without_document' => 2, 'document_id' => ''),
                 '2026-10-29', array(5))['code']);
     }
+
+    public function testVoucherOnlyOrderNeedsNoOrangeDataReceiptUnlessOneWasAlreadyIssued()
+    {
+        $order = $this->order(array('voucher_only' => 1));
+        $this->assertSame('voucher_not_required',
+            \OrangeDataRepository::resolveFiscalizationState($order, null, null, '2026-10-29', array(5))['code']);
+        $this->assertSame('fiscalized',
+            \OrangeDataRepository::resolveFiscalizationState($order, array('fiscalized' => 1, 'fp' => '123'))['code']);
+        $this->assertSame('missing',
+            \OrangeDataRepository::resolveFiscalizationState($this->order(array('voucher_only' => 0)), null, null,
+                '2026-10-29', array(5))['code']);
+    }
 }

@@ -9,7 +9,7 @@
   <div class="panel-body">
     <div id="od-result"></div>
     {% if lines is empty %}
-      <p class="text-muted">{{ text_no_lines }}</p>
+      <p class="text-muted">{{ voucher_only ? text_voucher_no_fiscalization : text_no_lines }}</p>
     {% else %}
     <div class="form-group" style="margin-bottom:12px;">
       <label for="od-ean" style="display:block;"><i class="fa fa-shopping-basket"></i> {{ entry_scan_ean }}</label>

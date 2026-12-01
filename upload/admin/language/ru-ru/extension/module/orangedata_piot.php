@@ -111,6 +111,7 @@ $_['text_offline']                  = 'офлайн';
 // Order panel
 $_['text_panel_title']              = 'ТС ПИоТ / Разрешительный режим';
 $_['text_no_lines']                 = 'В заказе нет позиций.';
+$_['text_voucher_no_fiscalization'] = 'Подарочный сертификат: фискализация через OrangeData не требуется.';
 $_['text_marked']                   = 'Маркируемый';
 $_['text_not_marked']               = 'Не маркируется';
 $_['text_scan_placeholder']         = 'Отсканируйте DataMatrix…';

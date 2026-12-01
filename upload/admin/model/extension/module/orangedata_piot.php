@@ -30,6 +30,7 @@ class ModelExtensionModuleOrangedataPiot extends Model {
     public function getProductEans(array $product_ids) { return $this->repo()->getProductEans($product_ids); }
 
     public function getOrderMarkingCodes($order_id) { return $this->repo()->getOrderMarkingCodes($order_id); }
+    public function isVoucherOnlyOrder($order_id) { return $this->repo()->isVoucherOnlyOrder($order_id); }
     public function getOrderFiscalizationStatuses(array $order_ids) {
         // Shipment-or-later statuses used by the existing AlfaBank fiscalization audit. Keep the UI warning
         // independent of the cron's current-status selector: report mode may watch status 14, while an omitted

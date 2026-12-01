@@ -67,6 +67,7 @@ $_['text_fiscalization_pending']  = 'В обработке';
 $_['text_fiscalization_failed']   = 'Ошибка';
 $_['text_fiscalization_missing']  = 'Чек отсутствует';
 $_['text_fiscalization_not_recorded'] = 'Не зарегистрирован';
+$_['text_fiscalization_voucher_not_required'] = 'Не требуется (подарочный сертификат)';
 $_['text_fiscalization_not_applicable'] = 'Не требуется';
 $_['text_fiscalization_document'] = 'Документ';
 $_['text_fiscalization_fp']       = 'Фискальный признак';
