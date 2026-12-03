@@ -33,6 +33,16 @@ export const config = {
   anthropicApiKey: process.env.ANTHROPIC_API_KEY || '',
   openaiApiKey: process.env.OPENAI_API_KEY || '',
   llmModel: process.env.LLM_MODEL || '',
+  // Point at an OpenAI/Anthropic-compatible gateway (e.g. Beget's AI marketplace)
+  // instead of the provider's own API. Only the one matching LLM_PROVIDER is used.
+  anthropicBaseUrl: process.env.ANTHROPIC_BASE_URL || '',
+  openaiBaseUrl: process.env.OPENAI_BASE_URL || '',
+
+  // Cheap model used to classify an incoming message as in-scope (racket
+  // shopping) before paying for the main model + MCP tool loop. Uses the
+  // same provider/credentials as the main model, just a different model id.
+  // Leave unset to disable the filter (every message reaches the main model).
+  topicFilterModel: process.env.TOPIC_FILTER_MODEL || '',
 
   storefrontBaseUrl: (process.env.STOREFRONT_BASE_URL || 'http://localhost').replace(/\/+$/, ''),
   racketDataTtlSeconds: int('RACKET_DATA_TTL_SECONDS', 600),

@@ -13,6 +13,8 @@ export interface OpenAiProviderOptions {
   apiKey: string;
   model: string;
   maxTokens: number;
+  /** Override for an OpenAI-compatible gateway/proxy (e.g. Beget's AI marketplace) instead of api.openai.com. */
+  baseUrl?: string;
 }
 
 type OpenAiMessageParam = OpenAI.Chat.Completions.ChatCompletionMessageParam;
@@ -68,7 +70,7 @@ export class OpenAiProvider implements LLMProvider {
   private readonly client: OpenAI;
 
   constructor(private readonly options: OpenAiProviderOptions) {
-    this.client = new OpenAI({ apiKey: options.apiKey });
+    this.client = new OpenAI({ apiKey: options.apiKey, baseURL: options.baseUrl });
   }
 
   async sendMessage(messages: ChatMessage[], tools: ToolDefinition[], systemPrompt: string): Promise<LLMResponse> {

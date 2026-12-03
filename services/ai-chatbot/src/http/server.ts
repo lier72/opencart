@@ -3,7 +3,8 @@ import type { LLMProvider } from '../llm/types.js';
 import type { McpToolClient } from '../mcpClient/client.js';
 import { ChatSessionStore } from '../orchestrator/chatSession.js';
 import { runTurn } from '../orchestrator/loop.js';
-import { RACKET_ADVISOR_SYSTEM_PROMPT } from '../orchestrator/systemPrompt.js';
+import { RACKET_ADVISOR_SYSTEM_PROMPT, OFF_TOPIC_REDIRECT_RU } from '../orchestrator/systemPrompt.js';
+import { isOnTopic } from '../orchestrator/topicFilter.js';
 import { verifySignedRequest } from './verifyHmac.js';
 import { RateLimiter } from './rateLimit.js';
 
@@ -16,6 +17,8 @@ export interface ChatServerDeps {
   hmacReplayWindowSeconds: number;
   maxToolIterations: number;
   maxMessageLength?: number;
+  /** Optional cheap-model gate run before the main model; omit to disable (see llm/factory.ts createTopicFilterProvider). */
+  topicFilterProvider?: LLMProvider;
 }
 
 const MAX_BODY_BYTES = 16 * 1024;
@@ -74,6 +77,19 @@ export function createChatHttpServer(deps: ChatServerDeps): Server {
       if (!deps.rateLimiter.allow(parsed.conversationId)) {
         res.writeHead(429, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'rate_limited' }));
         return;
+      }
+
+      // Cheap-model gate: reject off-topic messages before paying for the
+      // main model + MCP tool loop. Not saved to session history — an
+      // off-topic probe shouldn't pollute the shopper's own conversation.
+      if (deps.topicFilterProvider) {
+        const onTopic = await isOnTopic(parsed.message, deps.topicFilterProvider);
+        if (!onTopic) {
+          res.writeHead(200, { 'Content-Type': 'application/json' }).end(
+            JSON.stringify({ reply: OFF_TOPIC_REDIRECT_RU, suggested_products: [], conversation_id: parsed.conversationId })
+          );
+          return;
+        }
       }
 
       const history = deps.sessions.get(parsed.conversationId);

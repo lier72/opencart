@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
-import { createLlmProvider } from './llm/factory.js';
+import { createLlmProvider, createTopicFilterProvider } from './llm/factory.js';
 import { McpToolClient } from './mcpClient/client.js';
 import { ChatSessionStore } from './orchestrator/chatSession.js';
 import { RateLimiter } from './http/rateLimit.js';
@@ -18,6 +18,7 @@ async function main() {
   }
 
   const provider = createLlmProvider();
+  const topicFilterProvider = createTopicFilterProvider();
 
   const mcp = new McpToolClient({
     serverEntrypoint: mcpServerEntrypoint,
@@ -39,10 +40,13 @@ async function main() {
     sharedSecret: config.chatSharedSecret,
     hmacReplayWindowSeconds: config.hmacReplayWindowSeconds,
     maxToolIterations: config.maxToolIterations,
+    topicFilterProvider,
   });
 
   server.listen(config.port, () => {
-    console.log(`[ai-chatbot] listening on :${config.port}, provider=${provider.name}`);
+    console.log(
+      `[ai-chatbot] listening on :${config.port}, provider=${provider.name}, topic_filter=${topicFilterProvider ? 'on' : 'off'}`
+    );
   });
 
   const shutdown = async () => {

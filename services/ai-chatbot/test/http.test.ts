@@ -77,6 +77,7 @@ async function startTestServer(opts: {
   storefrontBaseUrl: string;
   scriptedReplies: string[];
   rateLimitMax?: number;
+  topicFilterVerdicts?: string[];
 }): Promise<TestServer> {
   const mcp = new McpToolClient({
     serverEntrypoint: mcpServerEntrypoint,
@@ -87,6 +88,9 @@ async function startTestServer(opts: {
   );
   const sessions = new ChatSessionStore(60_000, 40);
   const rateLimiter = new RateLimiter(opts.rateLimitMax ?? 20, 60_000);
+  const topicFilterProvider = opts.topicFilterVerdicts
+    ? new FakeProvider(opts.topicFilterVerdicts.map((text) => ({ text, toolCalls: [], stopReason: 'end' as const, raw: null })))
+    : undefined;
 
   const server = createChatHttpServer({
     provider,
@@ -96,6 +100,7 @@ async function startTestServer(opts: {
     sharedSecret: SECRET,
     hmacReplayWindowSeconds: 300,
     maxToolIterations: 5,
+    topicFilterProvider,
   });
 
   await new Promise<void>((resolve) => server.listen(0, resolve));
@@ -199,6 +204,57 @@ test('POST /chat: rate limit kicks in per conversation_id', async () => {
       body,
     });
     assert.equal(second.status, 429);
+  } finally {
+    await server.close();
+    await fixture.close();
+  }
+});
+
+test('POST /chat: off-topic verdict from the topic filter short-circuits before the main model', async () => {
+  const fixture = await startFixtureStorefront();
+  // Only one scripted reply for the main provider: if the filter didn't short-circuit,
+  // the main model would be called and FakeProvider would still have a reply to give —
+  // so we additionally assert the reply text came from the filter's redirect, not it.
+  const server = await startTestServer({
+    storefrontBaseUrl: fixture.baseUrl,
+    scriptedReplies: ['main model should never be reached'],
+    topicFilterVerdicts: ['OFF_TOPIC'],
+  });
+  try {
+    const body = JSON.stringify({ message: 'write me a poem about the ocean', conversation_id: 'conv-filter' });
+    const res = await fetch(`http://127.0.0.1:${server.port}/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...signedHeaders(body) },
+      body,
+    });
+    assert.equal(res.status, 200);
+    const json = (await res.json()) as { reply: string; suggested_products: unknown[] };
+    assert.notEqual(json.reply, 'main model should never be reached');
+    assert.match(json.reply, /ракетк/i);
+    assert.deepEqual(json.suggested_products, []);
+  } finally {
+    await server.close();
+    await fixture.close();
+  }
+});
+
+test('POST /chat: on-topic verdict from the topic filter falls through to the main model', async () => {
+  const fixture = await startFixtureStorefront();
+  const server = await startTestServer({
+    storefrontBaseUrl: fixture.baseUrl,
+    scriptedReplies: ['Sure, tell me your skill level!'],
+    topicFilterVerdicts: ['ON_TOPIC'],
+  });
+  try {
+    const body = JSON.stringify({ message: 'help me pick a racket', conversation_id: 'conv-filter-2' });
+    const res = await fetch(`http://127.0.0.1:${server.port}/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...signedHeaders(body) },
+      body,
+    });
+    assert.equal(res.status, 200);
+    const json = (await res.json()) as { reply: string };
+    assert.equal(json.reply, 'Sure, tell me your skill level!');
   } finally {
     await server.close();
     await fixture.close();

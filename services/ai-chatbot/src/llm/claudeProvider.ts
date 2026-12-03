@@ -13,6 +13,8 @@ export interface ClaudeProviderOptions {
   apiKey: string;
   model: string;
   maxTokens: number;
+  /** Override for a gateway/proxy that re-sells Claude under its own endpoint (e.g. Beget's AI marketplace) instead of api.anthropic.com. */
+  baseUrl?: string;
 }
 
 const STOP_REASON_MAP: Record<string, StopReason> = {
@@ -59,7 +61,7 @@ export class ClaudeProvider implements LLMProvider {
   private readonly client: Anthropic;
 
   constructor(private readonly options: ClaudeProviderOptions) {
-    this.client = new Anthropic({ apiKey: options.apiKey });
+    this.client = new Anthropic({ apiKey: options.apiKey, baseURL: options.baseUrl });
   }
 
   async sendMessage(messages: ChatMessage[], tools: ToolDefinition[], systemPrompt: string): Promise<LLMResponse> {
