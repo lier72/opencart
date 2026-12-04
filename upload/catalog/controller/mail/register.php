@@ -58,10 +58,11 @@ class ControllerMailRegister extends Controller {
 			return '';
 		}
 
-		$discount = $coupon_info['type'] == 'F' ? $this->currency->format($coupon_info['discount']) : $coupon_info['discount'] . '%';
+		$currency_code = $this->config->get('config_currency');
+		$discount = $coupon_info['type'] == 'F' ? $this->currency->format($coupon_info['discount'], $currency_code) : $coupon_info['discount'] . '%';
 
 		if ($coupon_info['total'] > 0) {
-			return sprintf($this->language->get('text_coupon'), $discount, $this->currency->format($coupon_info['total']), $coupon_info['code']);
+			return sprintf($this->language->get('text_coupon'), $discount, $this->currency->format($coupon_info['total'], $currency_code), $coupon_info['code']);
 		} else {
 			return sprintf($this->language->get('text_coupon_no_minimum'), $discount, $coupon_info['code']);
 		}
