@@ -1,5 +1,9 @@
 <?php
 class ControllerMailRegister extends Controller {
+	// Code of the dedicated "Скидка за регистрацию" coupon (coupon_id 18 in Marketing > Coupons).
+	// It's shown here only while that coupon's own status is enabled — no separate toggle.
+	const FIRST_ORDER_COUPON_CODE = '1ZAKAZ';
+
 	public function index(&$route, &$args, &$output) {
 		$this->load->language('mail/register');
 
@@ -8,6 +12,7 @@ class ControllerMailRegister extends Controller {
 		$data['text_approval'] = $this->language->get('text_approval');
 		$data['text_service'] = $this->language->get('text_service');
 		$data['text_thanks'] = $this->language->get('text_thanks');
+		$data['text_coupon'] = $this->getFirstOrderCouponText();
 
 		$this->load->model('account/customer_group');
 			
@@ -41,9 +46,27 @@ class ControllerMailRegister extends Controller {
 		$mail->setSender(html_entity_decode($this->config->get('config_name'), ENT_QUOTES, 'UTF-8'));
 		$mail->setSubject(sprintf($this->language->get('text_subject'), html_entity_decode($this->config->get('config_name'), ENT_QUOTES, 'UTF-8')));
 		$mail->setText($this->load->view('mail/register', $data));
-		$mail->send(); 
+		$mail->send();
 	}
-	
+
+	private function getFirstOrderCouponText() {
+		$this->load->model('total/coupon');
+
+		$coupon_info = $this->model_total_coupon->getActiveCouponByCode(self::FIRST_ORDER_COUPON_CODE);
+
+		if (!$coupon_info) {
+			return '';
+		}
+
+		$discount = $coupon_info['type'] == 'F' ? $this->currency->format($coupon_info['discount']) : $coupon_info['discount'] . '%';
+
+		if ($coupon_info['total'] > 0) {
+			return sprintf($this->language->get('text_coupon'), $discount, $this->currency->format($coupon_info['total']), $coupon_info['code']);
+		} else {
+			return sprintf($this->language->get('text_coupon_no_minimum'), $discount, $coupon_info['code']);
+		}
+	}
+
 	public function alert(&$route, &$args, &$output) {
 		// Send to main admin email if new account email is enabled
 		if (in_array('account', (array)$this->config->get('config_mail_alert'))) {

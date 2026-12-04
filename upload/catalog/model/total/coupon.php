@@ -95,6 +95,14 @@ class ModelTotalCoupon extends Model {
 		}
 	}
 
+	// Unlike getCoupon(), this doesn't check cart subtotal/products — there is no cart yet
+	// when this runs from the registration email, only the coupon's own status/date range.
+	public function getActiveCouponByCode($code) {
+		$query = $this->db->query("SELECT * FROM `" . DB_PREFIX . "coupon` WHERE code = '" . $this->db->escape($code) . "' AND status = '1' AND (date_start = '0000-00-00' OR date_start < NOW()) AND (date_end = '0000-00-00' OR date_end > NOW())");
+
+		return $query->row;
+	}
+
 	public function getTotal(&$total_data, &$total, &$taxes) {
 		if (isset($this->session->data['coupon'])) {
 			$this->load->language('total/coupon');
