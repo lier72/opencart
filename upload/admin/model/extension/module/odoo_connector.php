@@ -398,7 +398,7 @@ class ModelExtensionModuleOdooConnector extends Model {
 
     private function getOrderTotalsForExport($oc_order_id)
     {
-        $query = $this->db->query("SELECT code, title, value, sort_order
+        $query = $this->db->query("SELECT order_total_id, code, title, value, sort_order
             FROM " . DB_PREFIX . "order_total
             WHERE order_id = '" . (int)$oc_order_id . "'
             ORDER BY sort_order ASC, order_total_id ASC");
@@ -473,6 +473,7 @@ class ModelExtensionModuleOdooConnector extends Model {
                         '" with Odoo product ID ' . (int)$mapping['odoo_product_id'] . ': ' . $response['error']
                 );
             }
+            $this->captureFiscalBridgeLine($oc_order_id, 'total:' . $total_data['order_total_id'], $response['id']);
         }
 
         return array('success' => true);
@@ -751,6 +752,7 @@ class ModelExtensionModuleOdooConnector extends Model {
             $json['alfabank_transactions'] = $transaction_sync;
             $json['errors'] = array_merge($json['errors'], $transaction_sync['errors']);
             if ($this->debug) $this->log->write('Model odoo_connector createOdooOrder: Order already exists in Odoo');
+            $json['fiscal_bridge'] = $this->syncFiscalBridgeOrder($oc_order_id);
             return $json;
         }
 
@@ -883,6 +885,7 @@ class ModelExtensionModuleOdooConnector extends Model {
                                 $json['success'] = false;
                                 return $json;
                             }
+                            $this->captureFiscalBridgeLine($oc_order_id, 'product:' . $row['order_product_id'], $response['id']);
                             // Write the comment in order.product.line about NOT required option after the product
                             if ($option->num_rows > 0 && $oc_option['product_option_value_id'] == -1) {
                                 $response = $models->execute_kw($db_name, $uid, $password,
@@ -1023,6 +1026,7 @@ class ModelExtensionModuleOdooConnector extends Model {
             }
 
         }
+        $json['fiscal_bridge'] = $this->syncFiscalBridgeOrder($oc_order_id);
         // Only set success to true if we reach this point without errors
         $json['success'] = true;
         return $json;
@@ -1033,6 +1037,76 @@ class ModelExtensionModuleOdooConnector extends Model {
      * @param $oc_order_id
      * @return odoo_order_id or false
      */
+
+    private function fiscalBridge() {
+        require_once DIR_SYSTEM . 'library/orangedata/FiscalBridge.php';
+        return new FiscalBridge($this->db, $this->config);
+    }
+
+    private function captureFiscalBridgeLine($orderId, $key, $lineId) {
+        try { $this->fiscalBridge()->captureLine($orderId, $key, $lineId); }
+        catch (Throwable $error) { $this->log->write('Fiscal bridge line mapping: ' . $error->getMessage()); }
+    }
+
+    private function fiscalBridgeRpc($model, $method, array $arguments) {
+        if (!$this->connection || empty($this->connection['status'])) $this->getConfig();
+        $c = $this->connection;
+        if (empty($c['status'])) throw new RuntimeException('Odoo connection unavailable');
+        $result = $c['client']->execute_kw($c['db'], $c['userId'], $c['pwd'], $model, $method, $arguments);
+        if (!empty($result['faultCode'])) throw new RuntimeException($result['faultString']);
+        return $result;
+    }
+
+    public function syncFiscalBridgeOrder($orderId) {
+        $bridge = $this->fiscalBridge();
+        if (!$bridge->enabled()) return array('enabled'=>false);
+        try {
+            $saleId = $this->checkOdooOrder((int)$orderId);
+            if (!$saleId) return array('ok'=>false,'reason'=>'Order not imported');
+            $arguments = $bridge->offer($orderId, $saleId);
+            $result = $this->fiscalBridgeRpc('uniqsport.opencart.order.binding', 'synchronize_order', $arguments);
+            $bridge->reportOrder($orderId, $result['reason'] ?? '');
+            return $result;
+        } catch (Throwable $error) {
+            $bridge->reportOrder($orderId, $error->getMessage());
+            return array('ok'=>false,'reason'=>$error->getMessage());
+        }
+    }
+
+    public function cronFiscalBridge() {
+        $bridge = $this->fiscalBridge();
+        if (!$bridge->enabled()) return array('enabled'=>false);
+        $report=array('orders'=>0,'receipts'=>0,'errors'=>array());
+        $since=$bridge->setting('since');
+        if ($since) {
+            $orders=$this->db->query("SELECT m.opencart_order_id FROM `" . DB_PREFIX . "odoo_order_map` m JOIN `" . DB_PREFIX . "order` o ON o.order_id=m.opencart_order_id LEFT JOIN `" . DB_PREFIX . "fiscal_bridge_order` b ON b.order_id=o.order_id WHERE o.date_added>='" . $this->db->escape($since) . "' AND (b.issuer IS NULL OR b.issuer='opencart') ORDER BY b.checked_at ASC,o.order_id ASC LIMIT 50")->rows;
+            foreach ($orders as $row) { $this->syncFiscalBridgeOrder($row['opencart_order_id']); $report['orders']++; }
+        }
+        // Reconcile accepted submissions after a crash/timeout, before delivering the outbox.
+        require_once DIR_SYSTEM . 'library/orangedata/OrangeDataService.php';
+        $service = new OrangeDataService($this->registry);
+        foreach ($this->db->query("SELECT document_id,order_id FROM `" . DB_PREFIX . "fiscal_bridge_attempt` WHERE state='pending' AND issuer='opencart' LIMIT 50")->rows as $attempt) {
+            try {
+                $answer=$service->getClient()->getDocumentStatus($attempt['document_id']);
+                if ((int)$answer['http_code']===200 && !empty($answer['body']['fp'])) {
+                    $bridge->lock($attempt['order_id']);
+                    try { $bridge->storeReceipt($bridge->localEvent($attempt['order_id'],$attempt['document_id'],$answer['body']),$answer['body'],false); }
+                    finally { $bridge->unlock($attempt['order_id']); }
+                } elseif ((int)$answer['http_code']===422) {
+                    $bridge->rejectAttempt($attempt['document_id']);
+                }
+            } catch (Throwable $error) { $report['errors'][]=$error->getMessage(); }
+        }
+        foreach ($bridge->pendingEvents() as $row) {
+            try {
+                $answer=$this->fiscalBridgeRpc('uniqsport.opencart.receipt','receive_receipt',array(json_decode($row['payload'],true)));
+                if (empty($answer['ok']) || $answer['event_id']!==$row['event_id']) throw new RuntimeException('Unexpected receipt acknowledgment');
+                $bridge->delivered($row['event_id']); $report['receipts']++;
+            } catch (Throwable $error) { $bridge->failed($row['event_id'],$error->getMessage()); $report['errors'][]=$error->getMessage(); }
+        }
+        return $report;
+    }
+
     public function checkOdooOrder($oc_order_id)
     {
         $sql = "SELECT `odoo_order_id` FROM " . DB_PREFIX . "odoo_order_map WHERE opencart_order_id = " . $oc_order_id;
@@ -1221,7 +1295,7 @@ class ModelExtensionModuleOdooConnector extends Model {
                         }
                         $this->update_odoo_order_map($opencart_order_id,
                             $mapping_order_id['odoo_order_state'], "cancel",
-                            $mapping_order_id['opencart_order_state'],strval($oc_cancelled). ", is_sync=1", $debug);
+                            $mapping_order_id['opencart_order_state'], $oc_cancelled, $debug, true);
                         $this->update_opencart_order_history($opencart_order_id,$oc_cancelled,$debug);
                         } else {
                         $odoo_invoice_status = $this->get_odoo_invoice_status($odoo_order_id);
@@ -1256,12 +1330,12 @@ class ModelExtensionModuleOdooConnector extends Model {
                                         if ($debug) {
                                             echo "Odoo Order is DELIVERED and PAYED<br/>";
                                         }
-                                        //Check if we need to update order_map_satus
-                                        if ($mapping_order_id['odoo_order_state'] != 'done' || $mapping_order_id['opencart_order_state'] != $oc_order_state)
-                                            // The order should be done in mapping and is_sync set to 1
-                                            $this->update_odoo_order_map($opencart_order_id,
-                                                $mapping_order_id['odoo_order_state'], "done",
-                                                $mapping_order_id['opencart_order_state'], strval($oc_done) . ", is_sync=1", $debug);
+                                        // The order is done in mapping; always flip is_sync to 1 here,
+                                        // even if mapping already shows done/5, so a confirmed terminal
+                                        // state is never left permanently unsynced.
+                                        $this->update_odoo_order_map($opencart_order_id,
+                                            $mapping_order_id['odoo_order_state'], "done",
+                                            $mapping_order_id['opencart_order_state'], $oc_done, $debug, true);
                                         $this->update_opencart_order_history($opencart_order_id, $oc_done, $debug);
                                     } else {
                                         if ($debug) {
@@ -1309,7 +1383,7 @@ class ModelExtensionModuleOdooConnector extends Model {
                                     // We do not need to check order mapping state as we are going to change opencart_order_state
                                     $this->update_odoo_order_map($opencart_order_id,
                                         $mapping_order_id['odoo_order_state'], "done",
-                                        $mapping_order_id['opencart_order_state'], strval($oc_done) . ", is_sync=1", $debug);
+                                        $mapping_order_id['opencart_order_state'], $oc_done, $debug, true);
                                     // Update oc_order_history first write the payment then write DONE and update order state to done
                                     $this->update_opencart_order_history($opencart_order_id, $oc_payed, $debug); sleep(1);
                                     $this->update_opencart_order_history($opencart_order_id, $oc_done, $debug);
@@ -1392,7 +1466,7 @@ class ModelExtensionModuleOdooConnector extends Model {
                     // We do not need to check order mapping state as we are going to change opencart_order_state
                     $this->update_odoo_order_map($opencart_order_id,
                         $mapping_order_id['odoo_order_state'], "cancel",
-                        $mapping_order_id['opencart_order_state'],strval($oc_cancelled). ", is_sync=1", $debug);
+                        $mapping_order_id['opencart_order_state'], $oc_cancelled, $debug, true);
                 }
             }
         $json['success'] = true;
@@ -1531,16 +1605,28 @@ class ModelExtensionModuleOdooConnector extends Model {
         return $json;
     }
 
+    // $is_sync: pass true/false to explicitly set the is_sync column (e.g. when the order
+    // reaches a terminal done/cancel state); leave null to leave is_sync untouched.
+    // Previously is_sync=1 was smuggled into $oc_order_state as the literal string
+    // "5, is_sync=1", relying on it being concatenated unquoted into the SQL so it would
+    // split into two column assignments. That broke silently (the whole string got stored
+    // as the opencart_order_state value instead) and left is_sync permanently stuck at 0 -
+    // this explicit parameter removes that fragility.
     private function update_odoo_order_map($oc_order_id, $odoo_order_map_state,
                                            $odoo_order_state,
-                                           $oc_order_map_state, $oc_order_state, $debug){
+                                           $oc_order_map_state, $oc_order_state, $debug, $is_sync = null){
         static $run_count =0;
         $run_count++;
-        if ($odoo_order_map_state != $odoo_order_state || $oc_order_map_state != $oc_order_state) {
-            $sql = "UPDATE " . DB_PREFIX . "odoo_order_map SET 
-                `opencart_order_state` =" . $oc_order_state . ", " .
-                "`odoo_order_state` = '" . $odoo_order_state . "', 
-                `modified_on` = NOW()  WHERE `opencart_order_id` = " . $oc_order_id;
+        $state_changed = ($odoo_order_map_state != $odoo_order_state || $oc_order_map_state != $oc_order_state);
+        if ($state_changed || $is_sync !== null) {
+            $sql = "UPDATE " . DB_PREFIX . "odoo_order_map SET
+                `opencart_order_state` = '" . $this->db->escape($oc_order_state) . "',
+                `odoo_order_state` = '" . $this->db->escape($odoo_order_state) . "',
+                `modified_on` = NOW()";
+            if ($is_sync !== null) {
+                $sql .= ", `is_sync` = " . (int)(bool)$is_sync;
+            }
+            $sql .= " WHERE `opencart_order_id` = " . (int)$oc_order_id;
             if ($debug) {
                 echo "Updating  mapping table SQL:";
                 print_r($sql);
@@ -2841,6 +2927,8 @@ class ModelExtensionModuleOdooConnector extends Model {
                     $this->log->write('cronCheckOrderStatuses: Found ' . $result->num_rows . ' CDEK orders not received');
                 }
             }
+
+            $json['fiscal_bridge'] = $this->cronFiscalBridge();
 
             // Step 6b: OrangeData — fiscalize orders whose marking data is complete, list the rest for a human.
             $json['fiscalization'] = $this->cronFiscalizeOrangeData($debug);
