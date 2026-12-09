@@ -22,6 +22,7 @@ require_once __DIR__ . '/OrangeDataClient.php';
 require_once __DIR__ . '/OrangeDataReceiptBuilder.php';
 require_once __DIR__ . '/OrangeDataRepository.php';
 require_once __DIR__ . '/TrueApiClient.php';
+require_once __DIR__ . '/FiscalBridge.php';
 
 class OrangeDataService {
 
@@ -708,6 +709,11 @@ class OrangeDataService {
         $db   = $this->db();
         $order_id = (int) $order_id;
 
+        $bridge = new FiscalBridge($db, $this->registry->get('config'));
+        if ($bridge->enabled() && $bridge->issuer($order_id) === 'odoo') {
+            return array('ready'=>false,'code'=>'odoo_issuer','reason'=>'Чек оформляется в Odoo','has_marked'=>false,'scanned'=>0,'required'=>0);
+        }
+
         $out = array('ready' => false, 'code' => '', 'reason' => '', 'has_marked' => false, 'scanned' => 0, 'required' => 0);
 
         $orderQ = $db->query("SELECT payment_code FROM `" . DB_PREFIX . "order` WHERE order_id = '" . $order_id . "'");
@@ -782,6 +788,39 @@ class OrangeDataService {
      * @return array ['success' => bool, 'message' => string, 'document_id' => string, 'status' => array|null]
      */
     public function fiscalizeOrder($order_id, $ignoreItemCodeCheck = null) {
+        $bridge = new FiscalBridge($this->db(), $this->registry->get('config'));
+        if (!$bridge->enabled()) return $this->fiscalizeOrderInternal($order_id, $ignoreItemCodeCheck);
+        $bridge->lock($order_id);
+        try {
+            if ($bridge->issuer($order_id) !== 'opencart') {
+                return array('success'=>false,'blocked'=>true,'document_id'=>'','status'=>null,'message'=>'Чек оформляется в Odoo');
+            }
+            $attempt = $bridge->latestAttempt($order_id);
+            if ($attempt) {
+                $client = $this->getClient();
+                $answer = $client->getDocumentStatus($attempt['document_id']);
+                if ((int)$answer['http_code'] === 200 && !empty($answer['body']['fp'])) {
+                    $event = $bridge->localEvent($order_id, $attempt['document_id'], $answer['body']);
+                    $bridge->storeReceipt($event, $answer['body'], false);
+                    return array('success'=>true,'document_id'=>$attempt['document_id'],'status'=>$answer['body'],'message'=>'Чек уже зарегистрирован');
+                }
+                if ((int)$answer['http_code'] === 202) return $this->confirmDocument($client, $this->repo(), $order_id, $attempt['document_id']);
+                $rejected = (int)$answer['http_code'] === 422 || ((int)$answer['http_code'] === 200 && (isset($answer['body']['errorCode']) || !empty($answer['body']['errors'])));
+                if ($rejected) $bridge->rejectAttempt($attempt['document_id']);
+                if (!$rejected) {
+                    $missing = (int)$answer['http_code'] === 404 || ((int)$answer['http_code'] === 400 && ($answer['body']['errors'] ?? null) === array('Документ не найден'));
+                    if ($missing) {
+                        $created = $client->createDocument(json_decode($attempt['payload'], true));
+                        if (in_array((int)$created['http_code'], array(201,409), true)) return $this->confirmDocument($client, $this->repo(), $order_id, $attempt['document_id']);
+                    }
+                    return array('success'=>false,'pending'=>true,'document_id'=>$attempt['document_id'],'status'=>null,'message'=>'Статус прежнего чека не определён; повторная выдача заблокирована');
+                }
+            }
+            return $this->fiscalizeOrderInternal($order_id, $ignoreItemCodeCheck);
+        } finally { $bridge->unlock($order_id); }
+    }
+
+    private function fiscalizeOrderInternal($order_id, $ignoreItemCodeCheck = null) {
         $repo = $this->repo();
         $db = $this->db();
 
@@ -878,6 +917,7 @@ class OrangeDataService {
                     'itemPrice'  => (int) round((float) $t['value'] * 100),
                     'itemAmount' => (int) round((float) $t['value'] * 100),
                     '_service'   => true,
+                    '_source_key' => 'total:' . $t['order_total_id'],
                 );
             }
         }
@@ -894,7 +934,8 @@ class OrangeDataService {
         $distributed = $discounter->distribute($goods, $fullPrice, $amountKop);
 
         // Map the distributed gateway positions into OrangeData receipt positions (pure, testable).
-        $expanded = self::expandDistributed($distributed);
+        $sourceKeys = array();
+        $expanded = self::expandDistributed($distributed, $sourceKeys);
         if ($expanded['error'] !== null) {
             return array('success' => false, 'message' => $expanded['error'] . '; фискализация отменена', 'document_id' => '', 'status' => null);
         }
@@ -927,6 +968,11 @@ class OrangeDataService {
         $prevId = '';
         foreach ($repo->getOrderMarkingCodes($order_id) as $c) {
             if ($c['document_id'] !== '') { $prevId = $c['document_id']; break; }
+        }
+        $bridge = new FiscalBridge($db, $this->registry->get('config'));
+        if ($bridge->enabled()) {
+            $attempt = $bridge->latestAttempt($order_id);
+            if ($attempt) $prevId = $attempt['document_id'];
         }
         if ($prevId !== '') {
             $prev = $client->getDocumentStatus($prevId);
@@ -966,6 +1012,13 @@ class OrangeDataService {
             'ignore_item_code_check' => $ignoreItemCodeCheck,
         ));
 
+        if ($bridge->enabled()) {
+            $baseUrl = $this->config('base_url', 'https://apip.orangedata.ru:12001/api/v2/');
+            $metadata = array('inn'=>(string)$this->config('inn',''), 'environment'=>(strpos($baseUrl,'apip.')!==false || strpos($baseUrl,':12001')!==false)?'test':'production');
+            $proofs=$bridge->payments($order_id);
+            if (count($proofs)===1) { $metadata['payment_reference']=$proofs[0]['reference']; $metadata['gateway_reference']=$proofs[0]['gateway_reference']; }
+            $bridge->reserve($order_id, 'opencart', $document, $sourceKeys, $metadata);
+        }
         $create = $client->createDocument($document);
 
         // 201 = accepted into the queue, 409 = this id already accepted earlier. Neither means the ФН has
@@ -1110,6 +1163,11 @@ class OrangeDataService {
         $db   = $this->db();
         $order_id = (int) $order_id;
         $fail = function ($m) { return array('success' => false, 'message' => $m, 'document_id' => '', 'status' => null); };
+        require_once DIR_SYSTEM . 'library/orangedata/FiscalBridge.php';
+        $bridge = new FiscalBridge($db, $this->registry->get('config'));
+        if ($bridge->enabled() && $bridge->issuer($order_id) === 'odoo') {
+            return $fail('Возврат чека для этого заказа оформляется в Odoo.');
+        }
 
         $orderQ = $db->query("SELECT * FROM `" . DB_PREFIX . "order` WHERE order_id = '" . $order_id . "'");
         if (!$orderQ->num_rows) { return $fail('Заказ не найден'); }
@@ -1236,11 +1294,12 @@ class OrangeDataService {
      *                           quantity.value.
      * @return array ['positions' => array, 'error' => string|null]  error != null means refuse fiscalization.
      */
-    public static function expandDistributed(array $distributed) {
+    public static function expandDistributed(array $distributed, &$sourceKeys = null) {
         $positions  = array();
         $codeCursor = array();
         foreach ($distributed as $pos) {
             if (!empty($pos['_service'])) {
+                if ($sourceKeys !== null) $sourceKeys[] = $pos['_source_key'] ?? ('service:' . $pos['positionId']);
                 $positions[] = array('text' => $pos['name'], 'price' => $pos['itemPrice'] / 100, 'quantity' => 1, 'payment_subject_type' => 4);
                 continue;
             }
@@ -1259,6 +1318,7 @@ class OrangeDataService {
                     }
                     $unit = $units[$codeCursor[$opId]];
                     $codeCursor[$opId]++;
+                    if ($sourceKeys !== null) $sourceKeys[] = 'product:' . $opId;
                     $positions[] = array(
                         'text'      => $pos['name'],
                         'price'     => $unitPrice,
@@ -1269,6 +1329,7 @@ class OrangeDataService {
                     );
                 }
             } else {
+                if ($sourceKeys !== null) $sourceKeys[] = 'product:' . $pos['_op']['opId'];
                 $positions[] = array(
                     'text'     => $pos['name'],
                     'price'    => $unitPrice,
@@ -1316,10 +1377,15 @@ class OrangeDataService {
             return array('success' => false, 'rejected' => true, 'message' => $msg, 'document_id' => $docId, 'status' => $status);
         }
 
-        if (is_array($status) && !empty($status['fp'])) {
+        if ($http === 200 && is_array($status) && !empty($status['fp'])) {
             // Return legs mark their own rows (leg-aware) via the callback; the sale path marks by order.
             if (is_callable($onFiscalized)) { call_user_func($onFiscalized, $docId, $status['fp']); }
-            else { $repo->markFiscalized($order_id, $docId); }
+            else {
+                $bridge = new FiscalBridge($this->db(), $this->registry->get('config'));
+                if ($bridge->enabled()) {
+                    $bridge->storeReceipt($bridge->localEvent($order_id,$docId,$status),$status,false);
+                } else { $repo->markFiscalized($order_id, $docId); }
+            }
             return array('success' => true, 'message' => 'Чек зарегистрирован (ФП ' . $status['fp'] . ')', 'document_id' => $docId, 'status' => $status);
         }
 

@@ -486,6 +486,9 @@ class ControllerExtensionPaymentAlfabank extends Controller
         unset($gateway_order);
 
         $order_info = $this->model_sale_order->getOrder($this->request->get['order_id']);
+        require_once DIR_SYSTEM . 'library/orangedata/FiscalBridge.php';
+        $fiscal_bridge = new FiscalBridge($this->db, $this->config);
+        $odoo_owned = $fiscal_bridge->enabled() && $fiscal_bridge->issuer((int)$this->request->get['order_id']) === 'odoo';
         $this->library('alfabank/Alfabank');
         $method_library = new Alfabank();
         if (
@@ -510,7 +513,7 @@ class ControllerExtensionPaymentAlfabank extends Controller
                 $data['api_token'] = '';
             }
             $data['store_id'] = $order_info['store_id'];
-            $data['can_modify_order_payment'] = $this->user->hasPermission('modify', 'sale/order');
+            $data['can_modify_order_payment'] = $this->user->hasPermission('modify', 'sale/order') && !$odoo_owned;
             $data['help_alfabank_amount'] = $data['gateway_order']['help_alfabank_amount'];
             $data['gateway_amount'] = $data['gateway_order']['gateway_amount'];
             $data['user_token'] = $this->request->get['user_token'];
@@ -716,11 +719,35 @@ class ControllerExtensionPaymentAlfabank extends Controller
         $gateway_order_reference = isset($this->request->post['gateway_order_reference'])
             ? trim($this->request->post['gateway_order_reference'])
             : '';
+        $fiscal_bridge_lock = null;
+        if (in_array($order_action, array('payment_refund_partial','payment_refund_full','payment_reverse'), true)) {
+            require_once DIR_SYSTEM . 'library/orangedata/FiscalBridge.php';
+            $fiscal_bridge = new FiscalBridge($this->db, $this->config);
+            if ($fiscal_bridge->enabled()) {
+                try {
+                    $fiscal_bridge->lock((int)$this->request->get['order_id']);
+                    $fiscal_bridge_lock = $fiscal_bridge;
+                } catch (Throwable $error) {
+                    $this->response->setOutput(json_encode(array('error'=>$error->getMessage())));
+                    return;
+                }
+            }
+        }
+        try {
         $gateway_order = $this->model_extension_payment_alfabank->getGatewayOrder(
             $this->request->get['order_id'],
             $gateway_order_reference
         );
         $order_info = $this->model_sale_order->getOrder($this->request->get['order_id']);
+        if (in_array($order_action, array('payment_refund_partial','payment_refund_full','payment_reverse'), true)) {
+            require_once DIR_SYSTEM . 'library/orangedata/FiscalBridge.php';
+            $fiscal_bridge = new FiscalBridge($this->db, $this->config);
+            if ($fiscal_bridge->enabled() && $fiscal_bridge->issuer((int)$this->request->get['order_id']) === 'odoo') {
+                $json['error'] = 'Возврат денег для этого заказа оформляется в Odoo.';
+                $this->response->setOutput(json_encode($json));
+                return;
+            }
+        }
 
         if ($order_action === 'payment_reverse' && !$this->canReverseGatewayOrder($gateway_order)) {
             $json['error'] = $this->language->get('error_payment_reverse_status');
@@ -878,6 +905,9 @@ class ControllerExtensionPaymentAlfabank extends Controller
             $json['error'] = $this->language->get('error_order_missing');
         }
         $this->response->setOutput(json_encode($json));
+        } finally {
+            if ($fiscal_bridge_lock) $fiscal_bridge_lock->unlock((int)$this->request->get['order_id']);
+        }
     }
 
     /** Reversal is a separate operation; a bank rejection never triggers a refund. */

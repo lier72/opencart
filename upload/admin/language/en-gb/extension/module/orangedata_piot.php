@@ -17,6 +17,10 @@ $_['text_group_certs']              = 'Certificates & signing key';
 $_['text_group_pmsr']               = 'ПМСР (cash software identity)';
 $_['text_group_receipt']            = 'Receipt parameters';
 $_['text_group_automation']         = 'Automation';
+$_['text_group_bridge']             = 'Odoo integration';
+$_['entry_bridge_since']            = 'Transfer fiscalization to Odoo for orders from';
+$_['help_bridge_since']             = 'Only orders created on or after this date can transfer fiscalization to Odoo. Format: YYYY-MM-DD or YYYY-MM-DD HH:MM:SS, using the timezone of OpenCart order dates. Leave blank to use the server environment cutoff; if none is configured, new transfers are disabled. Orders already transferred remain unchanged.';
+$_['error_bridge_since']            = 'Enter a valid Odoo bridge start date: YYYY-MM-DD or YYYY-MM-DD HH:MM:SS, or leave it blank.';
 
 $_['text_tax_osn']                  = 'OSN — general';
 $_['text_tax_usn_income']           = 'USN income (incl. AUSN income)';

@@ -131,6 +131,9 @@ class OrangeDataRepository {
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
         ");
 
+        require_once __DIR__ . '/FiscalBridge.php';
+        (new FiscalBridge($this->db))->install();
+
         // Migration for installs created before check_backend existed (records which backend produced the verdict).
         $col = $this->db->query("SHOW COLUMNS FROM `" . DB_PREFIX . "order_marking_code` LIKE 'check_backend'");
         if (!$col->num_rows) {
@@ -465,6 +468,14 @@ class OrangeDataRepository {
      *                 payment_type, last_error — all optional except order_id + document_id.
      */
     public function recordReceipt(array $d) {
+        $previous = $this->db->query("SELECT * FROM `" . DB_PREFIX . "order_fiscal_receipt` WHERE document_id='" . $this->db->escape($d['document_id']) . "'");
+        if ($previous->num_rows) {
+            if ((int)$previous->row['order_id'] !== (int)$d['order_id']) throw new RuntimeException('Receipt belongs to another order');
+            if (!empty($previous->row['fiscalized'])) {
+                if (!empty($d['fp']) && (string)$d['fp'] !== $previous->row['fp']) throw new RuntimeException('Fiscal sign cannot be replaced');
+                return;
+            }
+        }
         $set = array(
             "order_id = '" . (int) $d['order_id'] . "'",
             "document_id = '" . $this->db->escape($d['document_id']) . "'",
@@ -516,7 +527,7 @@ class OrangeDataRepository {
         if (!$ids) return array();
 
         $idSql = implode(',', $ids);
-        $orders = $this->db->query("SELECT o.order_id, o.payment_code, o.order_status_id, o.date_added,
+        $orders = $this->db->query("SELECT o.order_id, o.total, o.payment_code, o.order_status_id, o.date_added,
                 (EXISTS(SELECT 1 FROM `" . DB_PREFIX . "order_voucher` ov WHERE ov.order_id = o.order_id)
                  AND NOT EXISTS(SELECT 1 FROM `" . DB_PREFIX . "order_product` op WHERE op.order_id = o.order_id)) AS voucher_only,
                 EXISTS(SELECT 1 FROM `" . DB_PREFIX . "alfabank_order` ao
@@ -547,6 +558,12 @@ class OrangeDataRepository {
             WHERE order_id IN (" . $idSql . ") GROUP BY order_id")->rows;
         foreach ($markings as $marking) $markingByOrder[(int)$marking['order_id']] = $marking;
 
+        require_once __DIR__ . '/FiscalBridge.php';
+        $bridge = new FiscalBridge($this->db);
+        $owners = array();
+        if ($bridge->enabled()) {
+            foreach ($this->db->query("SELECT b.order_id,b.issuer,COALESCE(SUM(r.amount),0) AS confirmed_amount FROM `" . DB_PREFIX . "fiscal_bridge_order` b LEFT JOIN `" . DB_PREFIX . "order_fiscal_receipt` r ON r.order_id=b.order_id AND r.kind='sale' AND r.fiscalized=1 WHERE b.order_id IN (" . $idSql . ") GROUP BY b.order_id,b.issuer")->rows as $owner) $owners[(int)$owner['order_id']]=$owner;
+        }
         $out = array();
         foreach ($orders as $order) {
             $oid = (int)$order['order_id'];
@@ -557,8 +574,20 @@ class OrangeDataRepository {
                 $since,
                 $due_statuses
             );
+            if (isset($owners[$oid]) && $owners[$oid]['issuer']==='odoo') {
+                $out[$oid] = self::applyBridgeState($out[$oid], $order['total'], $owners[$oid]['confirmed_amount']);
+            }
         }
         return $out;
+    }
+
+    public static function applyBridgeState(array $state, $total, $confirmed) {
+        $state['source']='odoo';
+        if ((int)round($confirmed*100)!==(int)round($total*100)) {
+            $state['code']='pending';
+            $state['last_error']='Чек оформляется в Odoo; подтверждено ' . number_format($confirmed,2,'.','') . ' из ' . number_format($total,2,'.','');
+        }
+        return $state;
     }
 
     /** Pure precedence/classification helper, kept public so the bookkeeping rules can be unit-tested. */

@@ -5,7 +5,7 @@
     {% if not ok %}
       <div class="alert alert-warning">{{ view_message }}</div>
     {% else %}
-      <p class="text-muted" style="font-size:12px;margin-bottom:6px;">{{ text_return_sale_doc }}: {{ sale_document_id|e }}</p>
+      {% if sale_document_id %}<p class="text-muted" style="font-size:12px;margin-bottom:6px;">{{ text_return_sale_doc }}: {{ sale_document_id|e }}</p>{% endif %}
       {% if legs %}
       <div class="alert alert-info" style="font-size:12px;">
         {{ text_return_issued }}:
@@ -16,6 +16,19 @@
         {% endfor %}
       </div>
       {% endif %}
+      {% if odoo_owned %}
+        <div class="alert alert-info">Возврат чека и денег для этого заказа оформляется в Odoo. Здесь показана история чеков.</div>
+        {% if positions %}
+        <table class="table table-bordered">
+          <thead><tr><th>{{ column_product }}</th><th>{{ column_return_price }}</th><th>{{ column_return_qty }}</th><th>{{ column_code }}</th></tr></thead>
+          <tbody>{% for p in positions %}<tr>
+            <td>{{ p.text|e }}<br><small>{{ p.document_id|e }}</small></td>
+            <td>{{ p.price }}</td><td>{{ p.quantity }}</td>
+            <td style="word-break:break-all">{{ p.item_code_display|e }}</td>
+          </tr>{% endfor %}</tbody>
+        </table>
+        {% endif %}
+      {% else %}
       <table class="table table-bordered">
         <thead><tr>
           <td style="width:30px;"></td>
@@ -56,6 +69,7 @@
       <button type="button" id="odr-full" class="btn btn-default"><i class="fa fa-check-square-o"></i> {{ button_return_full }}</button>
       <button type="button" id="odr-fiscalize" class="btn btn-warning"><i class="fa fa-undo"></i> {{ button_return_fiscalize }}</button>
       <div class="help-block" style="font-size:11px;margin-top:6px;">{{ help_return }}</div>
+      {% endif %}
     {% endif %}
   </div>
 </div>

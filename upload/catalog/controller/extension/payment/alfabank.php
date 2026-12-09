@@ -249,6 +249,12 @@ class ControllerExtensionPaymentAlfabank extends Controller
 		}
 		$response = json_decode($response, true);
 		if (isset($response['orderId'])) {
+            require_once DIR_SYSTEM . 'library/orangedata/FiscalBridge.php';
+            try {
+                (new FiscalBridge($this->db, $this->config))->capturePayment((int)$order_info['order_id'], $args, $response, $this->method_library->mode === 'test' ? 'test' : 'production');
+            } catch (Throwable $error) {
+                $this->log->write('Fiscal bridge payment evidence unavailable for order ' . (int)$order_info['order_id'] . ': ' . $error->getMessage());
+            }
 			$currency_symbol = $this->getCurrencySymbol($order_info['currency_code']);
 			$comment = sprintf(
 				"Платежный заказ создан в шлюзе Alfabank\n" .
@@ -819,6 +825,12 @@ class ControllerExtensionPaymentAlfabank extends Controller
 		$response = json_decode($response, true);
 
 		if (isset($response['orderId'])) {
+            require_once DIR_SYSTEM . 'library/orangedata/FiscalBridge.php';
+            try {
+                (new FiscalBridge($this->db, $this->config))->capturePayment((int)$order_info['order_id'], $args, $response, $this->method_library->mode === 'test' ? 'test' : 'production');
+            } catch (Throwable $error) {
+                $this->log->write('Fiscal bridge payment evidence unavailable for order ' . (int)$order_info['order_id'] . ': ' . $error->getMessage());
+            }
 			$comment = "Re-payment initiated from order history";
 			$this->model_checkout_order->addOrderHistory($order_number, $this->config->get('payment_alfabank_order_status_before_id'), $comment, false);
 			$this->_storeInitialGatewayOrderData($order_info, $response, $args['orderNumber'], $amount);

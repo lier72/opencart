@@ -42,6 +42,7 @@ class ControllerExtensionModuleOrangedataPiot extends Controller {
         'module_orangedata_piot_ignore_item_code_check',
         'module_orangedata_piot_auto_fiscalize',
         'module_orangedata_piot_fiscalize_from_date',
+        'module_orangedata_piot_bridge_since',
         'module_orangedata_piot_cron_fiscalize_mode',
         'module_orangedata_piot_cron_fiscalize_statuses',
         'module_orangedata_piot_cron_fiscalize_limit',
@@ -69,6 +70,10 @@ class ControllerExtensionModuleOrangedataPiot extends Controller {
             foreach ($this->fields as $field) {
                 $post[$field] = isset($this->request->post[$field]) ? $this->request->post[$field] : '';
             }
+            // Preserve the cutoff when an older settings form omits this field.
+            if (!isset($this->request->post['module_orangedata_piot_bridge_since'])) {
+                $post['module_orangedata_piot_bridge_since'] = (string)$this->config->get('module_orangedata_piot_bridge_since');
+            }
             $this->model_setting_setting->editSetting('module_orangedata_piot', $post);
 
             $this->session->data['success'] = $this->language->get('text_success');
@@ -92,6 +97,9 @@ class ControllerExtensionModuleOrangedataPiot extends Controller {
         // Populate every field: POST value (on validation error) falls back to stored setting.
         foreach ($this->fields as $field) {
             $data[$field] = isset($this->request->post[$field]) ? $this->request->post[$field] : $this->config->get($field);
+        }
+        if (!is_string($data['module_orangedata_piot_bridge_since'])) {
+            $data['module_orangedata_piot_bridge_since'] = '';
         }
 
         // Sensible default payment-type map (real payment_code values of this store) on first load.
@@ -222,6 +230,14 @@ class ControllerExtensionModuleOrangedataPiot extends Controller {
     protected function validate() {
         if (!$this->user->hasPermission('modify', 'extension/module/orangedata_piot')) {
             $this->error['warning'] = $this->language->get('error_permission');
+        }
+        if (isset($this->request->post['module_orangedata_piot_bridge_since'])) {
+            $since = $this->request->post['module_orangedata_piot_bridge_since'];
+            $format = is_string($since) && strlen($since) === 10 ? 'Y-m-d' : 'Y-m-d H:i:s';
+            $date = is_string($since) && $since !== '' ? DateTime::createFromFormat('!' . $format, $since) : false;
+            if ($since !== '' && (!$date || $date->format($format) !== $since)) {
+                $this->error['warning'] = $this->language->get('error_bridge_since');
+            }
         }
         return !$this->error;
     }
@@ -571,8 +587,11 @@ class ControllerExtensionModuleOrangedataPiot extends Controller {
 
         require_once DIR_SYSTEM . 'library/orangedata/OrangeDataService.php';
         require_once DIR_SYSTEM . 'library/orangedata/MarkingCode.php';
+        require_once DIR_SYSTEM . 'library/orangedata/FiscalBridge.php';
+        $bridge = new FiscalBridge($this->db, $this->config);
+        $data['odoo_owned'] = $bridge->enabled() && $bridge->issuer($order_id) === 'odoo';
         $service = new OrangeDataService($this->registry);
-        $view = $service->getReturnView($order_id);
+        $view = $data['odoo_owned'] ? $bridge->returnHistory($order_id) : $service->getReturnView($order_id);
         foreach ($view['positions'] as $k => $p) {
             $view['positions'][$k]['item_code_display'] = MarkingCode::visualize($p['item_code']); // GS → ⟨GS⟩
         }

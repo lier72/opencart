@@ -390,9 +390,20 @@ class ModelExtensionModuleOdooConnector extends Model {
             );
         }
 
+        // The existing batch-style create call returns [id] for one line.
+        // Keep the importer call unchanged, but record the actual Odoo line ID
+        // instead of casting the response array to integer 1.
+        $line_id = $response;
+        if (is_array($response)) {
+            $line_id = count($response) === 1 ? reset($response) : false;
+        }
+        if (!is_numeric($line_id) || (int)$line_id <= 0) {
+            return array('success' => false, 'error' => 'Invalid Odoo sale line ID response');
+        }
+
         return array(
             'success' => true,
-            'id' => $response
+            'id' => (int)$line_id
         );
     }
 
@@ -1076,7 +1087,7 @@ class ModelExtensionModuleOdooConnector extends Model {
     public function cronFiscalBridge() {
         $bridge = $this->fiscalBridge();
         if (!$bridge->enabled()) return array('enabled'=>false);
-        $report=array('orders'=>0,'receipts'=>0,'errors'=>array());
+        $report=array('orders'=>0,'receipts'=>0,'refunds'=>0,'errors'=>array());
         $since=$bridge->setting('since');
         if ($since) {
             $orders=$this->db->query("SELECT m.opencart_order_id FROM `" . DB_PREFIX . "odoo_order_map` m JOIN `" . DB_PREFIX . "order` o ON o.order_id=m.opencart_order_id LEFT JOIN `" . DB_PREFIX . "fiscal_bridge_order` b ON b.order_id=o.order_id WHERE o.date_added>='" . $this->db->escape($since) . "' AND (b.issuer IS NULL OR b.issuer='opencart') ORDER BY b.checked_at ASC,o.order_id ASC LIMIT 50")->rows;
@@ -1104,6 +1115,7 @@ class ModelExtensionModuleOdooConnector extends Model {
                 $bridge->delivered($row['event_id']); $report['receipts']++;
             } catch (Throwable $error) { $bridge->failed($row['event_id'],$error->getMessage()); $report['errors'][]=$error->getMessage(); }
         }
+        $report['refunds']=$bridge->processRefundEvents();
         return $report;
     }
 

@@ -226,6 +226,15 @@
             </div>
           </div>
 
+          <hr><h4>{{ text_group_bridge }}</h4>
+          <div class="form-group">
+            <label class="col-sm-3 control-label" for="input-bridge-since">{{ entry_bridge_since }}</label>
+            <div class="col-sm-9">
+              <input type="text" name="module_orangedata_piot_bridge_since" id="input-bridge-since" value="{{ module_orangedata_piot_bridge_since|e('html_attr') }}" placeholder="YYYY-MM-DD HH:MM:SS" maxlength="19" class="form-control"/>
+              <div class="help-block">{{ help_bridge_since }}</div>
+            </div>
+          </div>
+
           <hr><h4>{{ text_group_cron }}</h4>
           <div class="form-group">
             <label class="col-sm-3 control-label">{{ entry_cron_mode }}</label>
