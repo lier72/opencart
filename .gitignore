@@ -34,7 +34,7 @@
 /upload/system/storage/upload/*
 !/upload/system/storage/upload/index.html
 
-# Flags 
+# Flags
 # remove sharp char if you want to add flags to gitignore
 # /upload/flags/*
 
@@ -90,8 +90,3 @@ upload/.claude/settings.json
 upload/.vscode/oc3.uniqsport.ru.code-workspace
 upload/error.log
 modules/.DS_Store
-
-# ai-chatbot (services/) is racket-finder-only work; not part of uniqsport.
-# Keeps its node_modules/dist/source out of `git status` noise on this branch
-# without deleting anything on disk.
-/services/
